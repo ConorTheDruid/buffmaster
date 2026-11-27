@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Buff Master stats tome (mockup)</title>
+<!--
+  Buff Master — stats window redesign ("open tome"), reference mockup.
+  This is NOT add-on code. It is a visual/UX reference for implementing
+  Stats.lua in WoW. See IMPLEMENTATION.md beside this file.
+
+  Every px value inside #book is a 1x WoW UI unit (the same number you'd pass
+  to SetSize / SetPoint). The page displays it at 2x via `zoom` for legibility.
+  Icons are labelled placeholder circles; real icons come from the game.
+  All numbers are sample data.
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Marcellus&family=Cinzel+Decorative:wght@700&family=IM+Fell+English:ital@0;1&family=Archivo+Narrow:wght@700&family=Inter:wght@500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --ink:#3d240a; --ink-light:#73522a; --ink-faint:#9a7a4a; --rubric:#8a1e12;
+  --gilt:#a8781a; --gilt-light:#e8c45a; --mana-ink:#2a4e8a; --gain-ink:#1a6e1a; --thanks-ink:#a0306a;
+  --leather:#5a1f14; --leather-dark:#3a120a;
+}
+body{margin:0;background:#1d2326;font-family:'Marcellus',serif;min-height:100vh;display:flex;align-items:flex-start;justify-content:center;padding:24px 16px;box-sizing:border-box}
+#stage{zoom:2;width:740px;height:500px;position:relative;flex:none}
+@media (max-width:1520px){#stage{zoom:1.4}}
+@media (max-width:1060px){#stage{zoom:1}}
+.morph{font-family:'Cinzel Decorative',serif;font-weight:700}
+.hand{font-family:'IM Fell English',serif}
+.ic{display:flex;align-items:center;justify-content:center;box-sizing:border-box;font-family:'Archivo Narrow',sans-serif;font-weight:700;color:#fff;text-shadow:1px 1px 0 #000;box-shadow:inset 0 0 0 1px rgba(255,255,255,.18);border:1px solid var(--ink);border-radius:50%}
+.ic.cls{color:#2a1a08;text-shadow:none}
+.orn{display:flex;align-items:center;gap:8px;color:var(--rubric);font-size:11px}
+.orn::before,.orn::after{content:"";flex:1;height:1px;background:linear-gradient(to right,transparent,var(--gilt),transparent)}
+.sec{font-family:'Cinzel Decorative',serif;font-weight:700;font-size:11px;color:var(--rubric);margin:10px 0 3px}
+.delight{font-family:'IM Fell English',serif;font-style:italic;font-size:11px;line-height:15px;color:#5a3510;background:rgba(168,120,26,.12);border-top:1px solid rgba(168,120,26,.5);border-bottom:1px solid rgba(168,120,26,.5);padding:5px 8px;text-align:center}
+.big{font-family:'Cinzel Decorative',serif;font-weight:700;font-size:17px;line-height:20px}
+.lbl{font-family:'IM Fell English',serif;font-size:10px;line-height:12px;color:var(--ink-light)}
+.trk{height:4px;background:rgba(61,36,10,.18);border-radius:2px;overflow:hidden}
+.trk>div{height:100%}
+.row{display:flex;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid rgba(154,122,74,.35)}
+.row .main{flex:1;min-width:0}
+.row .top{display:flex;justify-content:space-between;font-size:12px;line-height:14px}
+.grid{display:grid;text-align:center}
+.med{display:flex;flex-direction:column;align-items:center;gap:2px}
+.page{position:absolute;top:36px;width:304px;color:var(--ink)}
+.page.l{left:44px}.page.r{left:392px;top:40px}
+.folio{position:absolute;top:398px;width:344px;text-align:center;font-size:10px;color:var(--ink-faint)}
+.rib{all:unset;box-sizing:border-box;position:absolute;top:400px;width:62px;cursor:pointer;display:flex;align-items:flex-end;justify-content:center;padding-bottom:9px;font-size:10px;color:#f5e6c0;text-shadow:1px 1px 0 #000;clip-path:polygon(0 0,100% 0,100% 100%,50% calc(100% - 8px),0 100%);transition:height .15s ease-out}
+.rib:focus-visible{outline:1px solid #ffd100}
+.close{all:unset;position:absolute;left:708px;top:2px;width:22px;height:22px;border-radius:50%;background:#6a0e08;border:2px solid #c9a24a;color:#fff;font-family:Inter,sans-serif;font-size:10px;text-align:center;line-height:22px;cursor:pointer}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="ribbons"></div>
+  <!-- Frame: 720 x 420 leather cover at (10,10); pages 344 x 400; spine 4 wide -->
+  <div style="pointer-events:none;position:absolute;left:10px;top:10px;width:720px;height:420px;background:var(--leather);border-radius:6px;border:2px solid #1f0a05;box-shadow:inset 0 0 0 5px #4a180f,inset 0 0 0 6px #c9a24a,inset 0 0 0 9px var(--leather-dark)"></div>
+  <div style="position:absolute;left:24px;top:20px;width:344px;height:400px;background:radial-gradient(ellipse at 60% 45%,#f2e4c0 0%,#e6d3a2 60%,#cdb07a 100%);border-radius:3px 0 0 3px;box-shadow:inset -14px 0 16px -8px rgba(60,35,10,.55)"></div>
+  <div style="position:absolute;left:372px;top:20px;width:344px;height:400px;background:radial-gradient(ellipse at 40% 45%,#f2e4c0 0%,#e6d3a2 60%,#cdb07a 100%);border-radius:0 3px 3px 0;box-shadow:inset 14px 0 16px -8px rgba(60,35,10,.55)"></div>
+  <div style="position:absolute;left:368px;top:16px;width:4px;height:408px;background:var(--leather-dark)"></div>
+  <button class="close" type="button" aria-label="Close">✕</button>
+  <div id="left" class="page l"></div>
+  <div id="right" class="page r"></div>
+  <div id="folioL" class="folio hand" style="left:24px"></div>
+  <div id="folioR" class="folio hand" style="left:372px"></div>
+</div>
+
+<script>
+// ---------------- Sample data (field names follow BuffMasterCharDB) ----------------
+const D = {
+  name: 'Conor', rank: 'Silver', xp: 1412, nextRank: 'Gold', nextXP: 5000, rankXP: 1000,
+  manaSpent: 31450, manaTier: 'Mana Consumer', nextManaTier: 'Mana Guzzler', manaWasted: 2890,
+  potion: { name: 'Major Mana Potion', mana: 1800 },
+  total: 286, counted: 241, strangerCount: 74, swimRescues: 3, smartPicks: 22, peerCount: 4,
+  thanksReceived: 17, refreshes: 38, spam: 9, overwrites: 5, duplicates: 11, misfits: 2,
+  blessings: [ // buffXP / bySpell / manaByEffect, per effect
+    { name: 'Kings', full: 'Blessing of Kings', abbr: 'Ki', bg: '#7b55b5', lv: 10, tier: '#0070dd', ink: '#0060c0', count: 152, mana: 18240, into: 150, need: 500, dur: 300 },
+    { name: 'Might', full: 'Blessing of Might', abbr: 'Mi', bg: '#b5452f', lv: 5, tier: '#1eff00', ink: '#178a00', count: 71, mana: 8520, into: 120, need: 250, dur: 300 },
+    { name: 'Wisdom', full: 'Blessing of Wisdom', abbr: 'Wi', bg: '#2f6fb5', lv: 3, tier: '#d9d9d9', ink: '#73522a', count: 44, mana: 3520, into: 30, need: 150, dur: 300 },
+    { name: 'Salvation', full: 'Blessing of Salvation', abbr: 'Sa', bg: '#c9a640', lv: 1, tier: '#d9d9d9', ink: '#73522a', count: 19, mana: 1170, into: 40, need: 50, dur: 300 },
+  ],
+  byTier: [ // db.byTier + Config.xp
+    { label: 'Strangers on the road', n: 97, xp: 10 },
+    { label: 'Guildmates', n: 41, xp: 6 },
+    { label: 'Companions afield', n: 83, xp: 5 },
+    { label: 'Companions in the depths', n: 65, xp: 2 },
+  ],
+  history: [ // db.history[1..5] (+ thank events, see IMPLEMENTATION.md)
+    { time: '14:02', html: 'Blessed <b>Thalor</b> with Kings. <span style="color:var(--gain-ink)">+10</span>' },
+    { time: '14:01', html: 'Blessed <b>Kessa</b> with Might. <span style="color:var(--gain-ink)">+5</span>' },
+    { time: '13:58', html: '<span style="color:#8a7a5a">Wisdom on Orrin again, too soon.</span>' },
+    { time: '13:55', html: 'Blessed <b>Brennic</b> with Kings. <span style="color:var(--gain-ink)">+2</span>' },
+    { time: '13:40', html: '<b>Grimtusk</b> thanked you. <span style="color:var(--thanks-ink)">+5</span>' },
+  ],
+  gotTotal: 173,
+  gotFrom: [ // db.gotFrom sorted by total
+    { name: 'Aelwyn', cls: 'priest', abbr: 'Pr', color: '#ffffff', n: 41, detail: 'Fortitude 30, Divine Spirit 11', fortHours: 15 },
+    { name: 'Fenna', cls: 'druid', abbr: 'Dr', color: '#ff7c0a', n: 27, detail: 'Mark of the Wild 27' },
+    { name: 'Quillon', cls: 'mage', abbr: 'Ma', color: '#3fc7eb', n: 19, detail: 'Arcane Intellect 19' },
+    { name: 'Torvald', cls: 'paladin', abbr: 'Pa', color: '#f48cba', n: 12, detail: 'Kings 9, Might 3' },
+  ],
+  gotByEffect: [
+    { name: 'Fortitude', abbr: 'Fo', bg: '#3f8f3a', n: 64 },
+    { name: 'Wild', abbr: 'MW', bg: '#a04fa0', n: 51 },
+    { name: 'Intellect', abbr: 'In', bg: '#2f8fb5', n: 38 },
+    { name: 'Spirit', abbr: 'Sp', bg: '#8a8ab5', n: 20 },
+  ],
+  gotByClass: [
+    { cls: 'Priests', abbr: 'Pr', color: '#ffffff', n: 72 },
+    { cls: 'Druids', abbr: 'Dr', color: '#ff7c0a', n: 51 },
+    { cls: 'Mages', abbr: 'Ma', color: '#3fc7eb', n: 38 },
+    { cls: 'Paladins', abbr: 'Pa', color: '#f48cba', n: 12 },
+  ],
+  byClass: [ // db.byClass + db.thanksByClass + db.gotByClass
+    { cls: 'Warriors', abbr: 'Wa', color: '#c69b6d', n: 61, thanks: 6, opps: 40, got: 0 },
+    { cls: 'Mages', abbr: 'Ma', color: '#3fc7eb', n: 48, thanks: 5, opps: 31, got: 38 },
+    { cls: 'Rogues', abbr: 'Ro', color: '#fff468', n: 37, thanks: 1, opps: 22, got: 0 },
+    { cls: 'Priests', abbr: 'Pr', color: '#ffffff', n: 30, thanks: 2, opps: 18, got: 72 },
+    { cls: 'Hunters', abbr: 'Hu', color: '#aad372', n: 24, thanks: 2, opps: 17, got: 0 },
+  ],
+};
+
+const fmt = (n) => n.toLocaleString('en-US');
+const pct = (a, b) => Math.round(100 * a / b);
+const hm = (sec) => { const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60); return `${h} hours and ${m} minutes`; };
+const medal = (s, sub, badge = true) => `
+  <div class="med">
+    <div style="position:relative;width:40px;height:40px">
+      <div class="ic" style="width:40px;height:40px;background:${s.bg};border:2px solid ${s.tier || 'var(--gilt)'};box-shadow:0 0 0 1px var(--ink);font-size:12px">${s.abbr}</div>
+      ${badge ? `<span class="ic" style="position:absolute;right:-4px;bottom:-3px;width:18px;height:18px;background:var(--ink);border:1px solid ${s.tier};font-size:10px">${s.lv}</span>` : ''}
+    </div>
+    <div style="font-size:11px;line-height:13px">${s.name}</div>
+    <div class="lbl">${sub}</div>
+  </div>`;
+const stat = (n, label, size) => `<div><div class="big"${size ? ` style="font-size:${size}px"` : ''}>${n}</div><div class="lbl">${label}</div></div>`;
+const clsDot = (c, size) => `<div class="ic cls" style="width:${size}px;height:${size}px;background:${c.color};font-size:${size > 26 ? 10 : 9}px;flex:none">${c.abbr}</div>`;
+
+// ---------------- Tabs ----------------
+const TABS = [
+  { id: 'summary', label: 'Summary', color: '#8a1e12', folio: ['i', 'ii'] },
+  { id: 'given', label: 'Given', color: '#2a4e8a', folio: ['iii', 'iv'] },
+  { id: 'received', label: 'Received', color: '#2f6a2a', folio: ['v', 'vi'] },
+  { id: 'classes', label: 'Classes', color: '#6a3f9a', folio: ['vii', 'viii'] },
+];
+
+const PAGES = {
+  summary: () => {
+    const potions = Math.floor(D.manaSpent / D.potion.mana);
+    return [`
+      <div style="display:flex;gap:14px;align-items:center">
+        <!-- Rank crest: texture per rank (bronze / silver / gold) -->
+        <div style="width:62px;height:72px;flex:none;background:linear-gradient(to bottom,#d7d9dc,#8e9398);clip-path:polygon(0 0,100% 0,100% 60%,50% 100%,0 60%);display:flex;justify-content:center;padding-top:12px;box-sizing:border-box">
+          <span class="morph" style="font-size:24px;color:#2b2f33">${D.rank[0]}</span>
+        </div>
+        <div>
+          <div class="hand" style="font-size:11px;font-style:italic;color:var(--ink-light)">The deeds of ${D.name},</div>
+          <div class="morph" style="font-size:19px;line-height:22px">${D.rank} Buff Master</div>
+          <div class="hand" style="font-size:11px;color:var(--ink-light);margin-top:2px">${fmt(D.xp)} renown · ${D.nextRank} at ${fmt(D.nextXP)}</div>
+        </div>
+      </div>
+      <div style="margin-top:10px;height:6px;background:rgba(61,36,10,.18);border:1px solid var(--ink-faint);border-radius:3px;overflow:hidden"><div style="width:${pct(D.xp, D.nextXP)}%;height:100%;background:linear-gradient(to bottom,var(--gilt-light),var(--gilt))"></div></div>
+      <div style="display:flex;justify-content:space-between;margin-top:3px;font-size:9px;color:var(--ink-light)"><span>Bronze</span><span>Silver</span><span>Gold</span></div>
+      <div class="sec">Of mana spent</div>
+      <div class="hand" style="font-size:12px;line-height:16px"><span style="color:var(--mana-ink)">${D.manaTier}.</span> ${fmt(D.manaSpent)} mana poured into others, about ${potions} ${D.potion.name}s. Next: <i>${D.nextManaTier}</i>.</div>
+      <div class="sec">Chronicle</div>
+      <div class="hand" style="font-size:12px;line-height:17px">
+        ${D.history.map(h => `<div style="display:flex;gap:6px"><span style="color:var(--ink-faint);width:34px;flex:none">${h.time}</span><span>${h.html}</span></div>`).join('')}
+      </div>`,
+    `
+      <div class="orn"><span class="morph">Blessings</span></div>
+      <div class="grid" style="margin-top:12px;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px">${D.blessings.map(b => medal(b, `${b.count} given`)).join('')}</div>
+      <div class="orn" style="margin-top:22px"><span class="morph">Deeds</span></div>
+      <div class="grid" style="margin-top:10px;grid-template-columns:repeat(3,minmax(0,1fr));row-gap:10px">
+        ${stat(D.total, 'blessings given')}${stat(D.strangerCount, 'strangers aided')}${stat(D.swimRescues, 'saved from drowning')}
+        ${stat(D.smartPicks, 'wise choices')}${stat(D.peerCount, 'fellow Masters met')}${stat(D.counted, 'worthy of renown')}
+      </div>
+      <div class="orn" style="margin-top:22px"><span class="morph">Gratitude</span></div>
+      <div class="hand" style="margin-top:8px;text-align:center;font-size:12px;line-height:16px;padding:0 8px">Thanked ${D.thanksReceived} times. The <span style="color:#2a7a9a">mages</span> remember you best; the <span style="color:#8a7a10">rogues</span> rarely look back.</div>`];
+  },
+
+  given: () => {
+    const buffSec = D.blessings.reduce((a, b) => a + b.count * b.dur, 0);
+    const wastedPotions = (D.manaWasted / D.potion.mana);
+    const maxTier = Math.max(...D.byTier.map(t => t.n));
+    return [`
+      <div class="morph" style="font-size:16px;line-height:20px">Blessings bestowed</div>
+      <div class="lbl" style="font-size:11px;margin-bottom:8px">Each blessing grows stronger the more you give it.</div>
+      ${D.blessings.map(b => `
+        <div class="row">
+          <div class="ic" style="width:34px;height:34px;background:${b.bg};border:2px solid ${b.tier};box-shadow:0 0 0 1px var(--ink);font-size:11px;flex:none">${b.abbr}</div>
+          <div class="main">
+            <div class="top"><span>${b.full}</span><span class="lbl" style="font-size:11px;color:var(--ink)">Level ${b.lv}</span></div>
+            <div class="trk" style="margin:4px 0 3px"><div style="width:${pct(b.into, b.need)}%;background:${b.ink}"></div></div>
+            <div class="lbl">${b.count} given · ${fmt(b.mana)} mana · ${b.into} / ${b.need} to level ${b.lv + 1}</div>
+          </div>
+        </div>`).join('')}
+      <div class="delight" style="margin-top:12px">All told, ${hm(buffSec)} of blessings. You've kept the realm buffed for nearly a full day.</div>`,
+    `
+      <div class="orn"><span class="morph">Those aided</span></div>
+      <div class="grid" style="margin-top:10px;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 18px;text-align:left">
+        ${D.byTier.map(t => `
+          <div>
+            <div style="display:flex;align-items:baseline;justify-content:space-between"><span class="big">${t.n}</span><span class="lbl">${t.xp} renown each</span></div>
+            <div style="font-size:11px;line-height:14px">${t.label}</div>
+            <div class="trk" style="margin-top:3px"><div style="width:${pct(t.n, maxTier)}%;background:var(--gilt)"></div></div>
+          </div>`).join('')}
+      </div>
+      <div class="lbl" style="text-align:center;margin-top:8px">${D.strangerCount} of the strangers were different people.</div>
+      <div class="orn" style="margin-top:16px"><span class="morph">Honest work</span></div>
+      <div class="grid" style="margin-top:8px;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px">
+        ${stat(D.refreshes, 'renewed in time', 14)}${stat(D.spam, 'too soon', 14)}${stat(D.overwrites, 'overwritten', 14)}${stat(D.duplicates, 'already blessed', 14)}${stat(D.misfits, 'Wisdom on a warrior', 14)}
+      </div>
+      <div class="delight" style="margin-top:12px">${fmt(D.manaWasted)} mana spent for no renown. That's a ${D.potion.name} and a half, poured on the ground.</div>`];
+  },
+
+  received: () => [`
+      <div class="morph" style="font-size:16px;line-height:20px">Kindness returned</div>
+      <div style="display:flex;align-items:baseline;gap:8px;margin:4px 0 2px"><span class="morph" style="font-size:30px;line-height:34px">${D.gotTotal}</span><span class="hand" style="font-size:12px;color:var(--ink-light)">blessings from other players</span></div>
+      <div class="sec">Your patrons</div>
+      ${D.gotFrom.map(p => `
+        <div class="row">
+          ${clsDot(p, 28)}
+          <div class="main">
+            <div class="top"><span>${p.name} <span class="lbl">${p.cls}</span></span><span class="morph" style="font-size:13px">${p.n}</span></div>
+            <div class="lbl" style="margin-top:2px">${p.detail}</div>
+          </div>
+        </div>`).join('')}
+      <div class="delight" style="margin-top:12px">${D.gotFrom[0].name} alone has kept you fortified for ${D.gotFrom[0].fortHours} hours. Perhaps a thank-you is in order.</div>`,
+    `
+      <div class="orn"><span class="morph">Blessings received</span></div>
+      <div class="grid" style="margin-top:12px;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px">${D.gotByEffect.map(e => medal(e, `${e.n} received`, false)).join('')}</div>
+      <div class="orn" style="margin-top:22px"><span class="morph">By caster</span></div>
+      <div class="grid" style="margin-top:10px;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px">
+        ${D.gotByClass.map(c => `<div class="med" style="gap:3px">${clsDot(c, 24)}<div class="big" style="font-size:15px;line-height:17px">${c.n}</div><div class="lbl">${c.cls}</div></div>`).join('')}
+      </div>
+      <div class="delight" style="margin-top:16px">${D.gotByEffect[0].n} Fortitudes means ${D.gotByEffect[0].n / 2} hours of extra stamina. You have been very hard to kill.</div>
+      <div class="lbl" style="text-align:center;margin-top:8px;font-style:italic">Counted when the game can name the caster: your target, group, mouseover or nameplates.</div>`],
+
+  classes: () => {
+    const max = Math.max(...D.byClass.map(c => c.n));
+    return [`
+      <div class="morph" style="font-size:16px;line-height:20px">Whom you serve</div>
+      <div class="lbl" style="font-size:11px;margin-bottom:6px">Blessings given to each class, and how often they thanked you.</div>
+      ${D.byClass.map(c => `
+        <div class="row" style="padding:5px 0">
+          ${clsDot(c, 24)}
+          <div class="main">
+            <div class="top"><span>${c.cls}</span><span class="morph" style="font-size:13px">${c.n}</span></div>
+            <div class="trk" style="margin:3px 0 2px"><div style="width:${pct(c.n, max)}%;background:var(--gilt)"></div></div>
+            <div class="lbl">thanked you ${c.thanks} of ${c.opps} times · they buffed you ${c.got}</div>
+          </div>
+        </div>`).join('')}`,
+    `
+      <div class="orn"><span class="morph">Gratitude</span></div>
+      <!-- Podium: 2nd / 1st / 3rd by thanks/opps, classes with opps >= 3 -->
+      <div style="margin-top:14px;display:flex;align-items:flex-end;justify-content:center;gap:10px;text-align:center">
+        <div style="width:84px">${clsDot({ abbr: 'Wa', color: '#c69b6d' }, 30).replace('flex:none', 'margin:0 auto')}<div style="font-size:11px;margin-top:3px">Warriors</div><div class="lbl">15%</div><div style="height:34px;margin-top:4px;background:linear-gradient(#d7d9dc,#8e9398);border:1px solid #6a6a6a"></div></div>
+        <div style="width:84px">${clsDot({ abbr: 'Ma', color: '#3fc7eb' }, 36).replace('flex:none', 'margin:0 auto')}<div style="font-size:12px;margin-top:3px">Mages</div><div class="lbl">16%, most grateful</div><div style="height:48px;margin-top:4px;background:linear-gradient(#f0d27a,#a8781a);border:1px solid #7a5a10"></div></div>
+        <div style="width:84px">${clsDot({ abbr: 'Hu', color: '#aad372' }, 28).replace('flex:none', 'margin:0 auto')}<div style="font-size:11px;margin-top:3px">Hunters</div><div class="lbl">12%</div><div style="height:24px;margin-top:4px;background:linear-gradient(#e0a070,#9a5a2a);border:1px solid #6a3a1a"></div></div>
+      </div>
+      <div class="delight" style="margin-top:14px">Rogues have taken 37 of your blessings and thanked you once. They are, after all, rogues.</div>
+      <div class="orn" style="margin-top:18px"><span class="morph">Debts of kindness</span></div>
+      <div class="hand" style="margin-top:8px;font-size:12px;line-height:16px;text-align:center;padding:0 6px">Priests have blessed you 72 times; you've blessed them 30. Mages are nearly square, 38 to 48. Warriors owe you everything.</div>
+      <div class="lbl" style="text-align:center;margin-top:8px;font-style:italic">Classes need 3 blessings before they are ranked.</div>`];
+  },
+};
+
+let current = 0;
+function render() {
+  const t = TABS[current];
+  const [l, r] = PAGES[t.id]();
+  document.getElementById('left').innerHTML = l;
+  document.getElementById('right').innerHTML = r;
+  document.getElementById('folioL').textContent = `— ${t.folio[0]} —`;
+  document.getElementById('folioR').textContent = `— ${t.folio[1]} —`;
+  document.getElementById('ribbons').innerHTML = TABS.map((tab, i) =>
+    `<button class="rib" type="button" aria-pressed="${i === current}" data-i="${i}" style="left:${420 + i * 70}px;height:${i === current ? 82 : 60}px;background:${tab.color}">${tab.label}</button>`).join('');
+}
+document.getElementById('ribbons').addEventListener('click', (e) => {
+  const b = e.target.closest('.rib'); if (!b) return;
+  current = +b.dataset.i; render();
+});
+render();
+</script>
+</body>
+</html>
