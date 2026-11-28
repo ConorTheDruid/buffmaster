@@ -5,52 +5,49 @@ ns = ns or {}
 local L = {}
 ns.Logic = L
 
--- Decide how a cast should be treated.
---   last      : previous record for this target + family, { t = time, d = duration, s = spell } or nil
---   now       : current time (seconds)
---   subevent  : "SPELL_AURA_APPLIED" or "SPELL_AURA_REFRESH"
---   window    : refresh window fraction (e.g. 0.20)
---   spell     : name of the spell being cast now (optional)
--- Returns kind, remaining
---   "fresh"        target had no buff of this family from you
---   "refresh"      refresh near expiry (earns XP)
---   "refresh_unknown" combat log says refresh but we have no record (earns XP)
---   "spam"         refresh with plenty of time left
---   "overwrite"    a different buff of the same family replaced one with plenty of time left
-function L.Classify(last, now, subevent, window, spell)
-    local remaining
-    if last then
-        remaining = last.d - (now - last.t)
-        if remaining <= 0 then remaining = nil end
+-- Poor fit: is there a better buff for this class that you know and they lack?
+--   better : list from Config.poorFit (or nil)
+--   known  : { effect = true }, the buffs you can cast
+--   others : { effect = true }, what they have from other players, or nil if unreadable
+-- Your own blessing doesn't count as having it: this cast replaces it.
+-- Returns the better effect, or nil.
+function L.BetterBuff(better, known, others)
+    if not (better and known and others) then return nil end
+    for _, e in ipairs(better) do
+        if known[e] and not others[e] then return e end
     end
-
-    if remaining == nil then
-        if subevent == "SPELL_AURA_REFRESH" then
-            return "refresh_unknown", nil
-        end
-        return "fresh", nil
-    end
-
-    if remaining < window * last.d then
-        return "refresh", remaining
-    end
-    if spell and last.s and last.s ~= spell then
-        return "overwrite", remaining
-    end
-    return "spam", remaining
+    return nil
 end
 
--- Should this cast be recorded, and does it earn XP?
--- Overwrites follow the same spam mode as spam refreshes.
--- Misfits (mana buff on a no-mana class) and duplicates (target already has this
--- effect from someone else) are always recorded and never earn XP.
--- Returns record (bool), earnsXP (bool)
-function L.Decide(kind, spamMode)
-    if kind == "misfit" or kind == "duplicate" then return true, false end
-    if kind ~= "spam" and kind ~= "overwrite" then return true, true end
-    if spamMode == "full" then return true, true end
-    if spamMode == "ignore" then return false, false end
-    return true, false -- "noxp"
+-- Should this cast be recorded, and how much of the full XP does it earn?
+--   outcome  : from L.Outcome
+--   before   : what was on them ({ rem, dur, ... }) or nil
+--   spamMode : what to do with spam: "noxp", "full" (early casts then get full
+--              XP too) or "ignore"
+-- Fresh, on time and upgrade earn it all. Early earns the part of the buff that
+-- was used up (25% left = 75%), nothing if the time left is unknown.
+-- Inefficient (a poor fit) has a full share: only its XP is cut, by poorFitXP.
+-- Returns record (bool), share (0 to 1)
+function L.Decide(outcome, before, spamMode)
+    if outcome == "fresh" or outcome == "ontime" or outcome == "upgrade"
+        or outcome == "inefficient" then return true, 1 end
+    if outcome == "wasted" then return true, 0 end
+    if spamMode == "full" then return true, 1 end
+    if outcome == "spam" then return spamMode ~= "ignore", 0 end
+    local rem, dur = before and before.rem, before and before.dur
+    if not (rem and dur and dur > 0) then return true, 0 end
+    return true, math.max(0, math.min(1, 1 - rem / dur))
+end
+
+-- XP for a share of the full amount, rounded down (the epsilon keeps
+-- 10 x 0.3 from landing on 2.999...).
+function L.PartialXP(xp, share)
+    return math.floor(xp * share + 1e-6)
+end
+
+-- Little enough time left that a refresh is efficient?
+function L.NearExpiry(rem, dur, cfg)
+    return rem <= math.min(cfg.onTime, cfg.onTimeMax * dur)
 end
 
 -- Target tier from group/instance/guild facts.
@@ -78,11 +75,35 @@ function L.AuraVerdict(def, snap)
     return duplicate, smart, snap.mine[def.family], true
 end
 
--- Final kind for a cast, most important rule first.
-function L.Judge(classifyKind, misfit, duplicate)
-    if misfit then return "misfit" end
+-- The detailed kind kept in the history and the "no XP" tallies.
+function L.Kind(outcome, duplicate, replacedOther)
+    if outcome == "wasted" then return "misfit" end
+    if outcome == "ontime" then return "refresh" end
+    if outcome == "fresh" or outcome == "upgrade" or outcome == "inefficient" then return outcome end
     if duplicate then return "duplicate" end
-    return classifyKind
+    if replacedOther then return "overwrite" end
+    return outcome   -- "early" or "spam"
+end
+
+-- How a cast landed, for the Given page and for XP.
+--   misfit  : mana buff on a class without mana
+--   before  : what was on them: { rem, dur, rank, same } or nil if nothing.
+--             `same` = the same buff; otherwise it's another of your own buffs
+--             that this one replaces (Might -> Kings).
+--   rank    : rank being cast (nil if unknown; upgrades then can't be told)
+--   cfg     : Config.outcome
+-- Returns "wasted", "fresh", "upgrade", "spam", "ontime" or "early".
+function L.Outcome(misfit, before, rank, cfg)
+    if misfit then return "wasted" end
+    if not before then return "fresh" end
+    if before.same and rank and before.rank and rank > before.rank then return "upgrade" end
+    local rem, dur = before.rem, before.dur
+    if not (rem and dur and dur > 0) then return "early" end   -- running, time unknown
+    if dur - rem < cfg.spam then return "spam" end
+    if L.NearExpiry(rem, dur, cfg) then
+        return before.same and "ontime" or "fresh"
+    end
+    return "early"
 end
 
 -- Buff level for an XP amount. Level n -> n+1 needs base * n XP.
@@ -99,7 +120,7 @@ end
 
 -- Pick a buff to suggest for a target.
 --   rules : Config.suggest
---   ctx   : { known = {effect=true}, class, listKey, role, noMana, swimming, window,
+--   ctx   : { known = {effect=true}, class, listKey, role, noMana, swimming, outcome = Config.outcome,
 --             others = {effect=true} or nil, mine = {family={rem,dur,effect}} or nil,
 --             effectFamily = {effect=family}, manaOnly = {effect=true} }
 -- Returns effect (or nil), reason ("missing" | "refresh" | "smart"), skipped
@@ -112,7 +133,7 @@ function L.Suggest(rules, ctx)
         local m = mineFor(fam)
         if not m then return false end
         if not (m.rem and m.dur and m.dur > 0) then return true end  -- no expiry: treat as fine
-        return m.rem >= ctx.window * m.dur
+        return not L.NearExpiry(m.rem, m.dur, ctx.outcome)
     end
     local function has(e) return ctx.others and ctx.others[e] end
     local function fits(e) return ctx.known[e] and not (ctx.manaOnly[e] and ctx.noMana) end

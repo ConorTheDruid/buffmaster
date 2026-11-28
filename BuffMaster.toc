@@ -2,7 +2,7 @@
 ## Title: Buff Master
 ## Notes: Tracks the buffs you give other players. Ranks, stats, and (soon) badges.
 ## Author: Conor
-## Version: 0.1.0
+## Version: 1.0.0
 ## SavedVariables: BuffMasterDB
 ## SavedVariablesPerCharacter: BuffMasterCharDB
 

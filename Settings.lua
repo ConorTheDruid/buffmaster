@@ -1,4 +1,4 @@
--- Buff Master: settings window. Open with /buffmaster settings or right-click the tracker.
+-- Buff Master: settings window. Open with /buffmaster settings or Shift-click the tracker.
 -- Built from the game's own templates so it looks like a native panel.
 local ADDON, ns = ...
 
@@ -85,7 +85,7 @@ local function Build()
     local ok, f = pcall(CreateFrame, "Frame", "BuffMasterSettings", UIParent, "BasicFrameTemplateWithInset")
     if not ok then f = CreateFrame("Frame", "BuffMasterSettings", UIParent) end
     panel = f
-    f:SetSize(360, 600)
+    f:SetSize(360, 516)
     f:SetPoint("CENTER")
     f:SetFrameStrata("HIGH")
     f:SetMovable(true)
@@ -116,11 +116,6 @@ local function Build()
         function() return UIOpts().locked end,
         function(v) if (UIOpts().locked and true or false) ~= v then ns.UI.ToggleLock() end end)
     y = y - 30
-    Cycle(f, "Style", y,
-        { { value = "modern", text = "Modern (dark)" }, { value = "classic", text = "Classic (parchment)" } },
-        function() return UIOpts().style or "modern" end,
-        function(v) ns.UI.SetStyle(v) end)
-    y = y - 28
     local resetPos = Button(f, "Reset position", 130, function() ns.UI.ResetPosition() end)
     resetPos:SetPoint("TOPRIGHT", f, "TOPRIGHT", -24, y)
     y = y - 34
@@ -131,35 +126,11 @@ local function Build()
         function() return S().chatLog end,
         function(v) S().chatLog = v end)
     y = y - 30
-    Cycle(f, "Spam refreshes", y,
+    Cycle(f, "Spam casts", y,
         { { value = "noxp", text = "Count, no XP" }, { value = "full", text = "Count with XP" },
           { value = "ignore", text = "Ignore" } },
         function() return S().spamMode end,
         function(v) S().spamMode = v end)
-    y = y - 30
-
-    -- Refresh window: [-] 20% [+]
-    local rwLabel = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    rwLabel:SetPoint("TOPLEFT", 26, y - 4)
-    rwLabel:SetText("Refresh counts when under")
-    local plus = Button(f, "+", 24, nil)
-    plus:SetPoint("TOPRIGHT", f, "TOPRIGHT", -24, y)
-    local rwValue = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    rwValue:SetPoint("RIGHT", plus, "LEFT", -6, 0)
-    rwValue:SetWidth(70)
-    local minus = Button(f, "-", 24, nil)
-    minus:SetPoint("RIGHT", rwValue, "LEFT", -6, 0)
-    local function SetWindow(delta)
-        local v = math.floor((S().refreshWindow + delta) * 100 + 0.5) / 100
-        S().refreshWindow = math.max(0.05, math.min(1, v))
-        rwValue:Refresh()
-    end
-    plus:SetScript("OnClick", function() SetWindow(0.05) end)
-    minus:SetScript("OnClick", function() SetWindow(-0.05) end)
-    rwValue.Refresh = function(self)
-        self:SetText(("%d%% left"):format(math.floor(S().refreshWindow * 100 + 0.5)))
-    end
-    controls[#controls + 1] = rwValue
     y = y - 34
 
     -- Suggestions --------------------------------------------------------------
@@ -212,10 +183,6 @@ local function Build()
 
     -- Social -----------------------------------------------------------------
     Header(f, "Social", y); y = y - 22
-    Check(f, "Tell players I buff (if they run Buff Master)", y,
-        function() return S().shareBuffs end,
-        function(v) S().shareBuffs = v end)
-    y = y - 26
     Check(f, "Show \"X buffed you  [Thank]\" toasts", y,
         function() return S().thankToasts end,
         function(v) S().thankToasts = v end)

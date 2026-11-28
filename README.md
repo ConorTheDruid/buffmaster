@@ -1,6 +1,6 @@
 # Buff Master
 
-*Version 0.1.0*
+*Version 1.0.0*
 
 A World of Warcraft: Forever add-on that tracks the buffs you give other players. Think of it as a log of small kindnesses, with ranks and badges that grow as you buff more people.
 

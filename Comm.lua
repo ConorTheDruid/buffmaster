@@ -1,8 +1,6 @@
 -- Buff Master: talking to other Buff Master users, thank-you toasts, thanks stats.
 --
 -- Messages (hidden add-on messages, prefix "BuffMaster"):
---   B1|spellId|effect|class          you buffed the receiver (whisper)
---   G1|spellId|effect|class|onlyFor  group buff (party/raid); onlyFor = class token or "ALL"
 --   T1|effect|class                  receiver thanks the buffer (whisper)
 -- `class` is always the SENDER's class token.
 local ADDON, ns = ...
@@ -21,7 +19,6 @@ local queue = {}               -- { msg, channel, target }
 local sending = false
 local sentTo = {}              -- key -> { t, class, effect, thanked } buffs you gave (this session)
 local lastToast = {}           -- key|effect -> time, so rebuffs don't spam toasts
-local lastGroupMsg = {}        -- spellId -> time, one group message per cast
 local lastBuffer               -- { sender, effect, t } most recent player who buffed you
 local seenAuras = {}           -- "name|sourceGUID" -> expirationTime, your own buffs
 local aurasSeeded = false
@@ -50,13 +47,13 @@ local function DB()
     db.thanksGiven    = db.thanksGiven or 0
     db.thanksByClass  = db.thanksByClass or {}   -- class -> { opps, thanks }
     db.thanksBonusDay = db.thanksBonusDay or {}  -- player key -> "YYYY-MM-DD" of last bonus
-    db.receivedByClass = db.receivedByClass or {} -- class -> buffs received from Buff Master users
     db.peers          = db.peers or {}           -- player key -> true
     db.gotTotal       = db.gotTotal or 0         -- buffs other players cast on you
     db.gotByEffect    = db.gotByEffect or {}     -- effect -> count
     db.gotByClass     = db.gotByClass or {}      -- caster class -> count
     db.gotFrom        = db.gotFrom or {}         -- player key -> { name, class, total, byEffect }
     db.peerCount      = db.peerCount or 0
+    db.gotHistory     = db.gotHistory or {}      -- newest first: { t, name, class, effect }
     return db
 end
 
@@ -107,12 +104,6 @@ local function Send(msg, channel, target)
     if not sending then sending = true; Pump() end
 end
 
-local function GroupChannel()
-    if IsInRaid and IsInRaid() then return "RAID" end
-    if IsInGroup and IsInGroup() then return "PARTY" end
-    return nil
-end
-
 ---------------------------------------------------------------------------
 -- You buffed someone (called from Core after a recorded buff)
 ---------------------------------------------------------------------------
@@ -132,24 +123,11 @@ function Comm.OnBuffGiven(info)
     else
         rec.t, rec.effect = now, info.effect
     end
-
-    if not Settings().shareBuffs then return end
-    if info.group then
-        local ch = GroupChannel()
-        if ch and (not lastGroupMsg[info.spellId] or now - lastGroupMsg[info.spellId] > 2) then
-            lastGroupMsg[info.spellId] = now
-            Send(("G1|%d|%s|%s|%s"):format(info.spellId, info.effect, myClass or "?",
-                info.groupClass or "ALL"), ch)
-        end
-    else
-        Send(("B1|%d|%s|%s"):format(info.spellId, info.effect, myClass or "?"), "WHISPER", info.name)
-    end
 end
 
 ---------------------------------------------------------------------------
 -- "Thank you!" celebration toast: slides in upper-middle, glows, fades.
--- Follows the window style (classic parchment or modern dark). Queued, so
--- several thanks in a row play one after another.
+-- Queued, so several thanks in a row play one after another.
 ---------------------------------------------------------------------------
 local cel
 local celQueue = {}
@@ -165,11 +143,6 @@ local function CelColor(tex, r, g, b, a)
     if tex.SetColorTexture then tex:SetColorTexture(r, g, b, a) else tex:SetTexture(r, g, b, a) end
 end
 
-local function IsClassicStyle()
-    local ui = BuffMasterDB.settings.ui
-    return ui and ui.style == "classic"
-end
-
 local function PlayCelebrationSound()
     if not (PlaySound and SOUNDKIT) then return end
     for _, k in ipairs({ "UI_EPICLOOT_TOAST", "IG_QUEST_LIST_COMPLETE", "READY_CHECK" }) do
@@ -178,7 +151,7 @@ local function PlayCelebrationSound()
 end
 
 -- Shared look and behaviour for both toasts ("X buffed you" and "Thank you!"):
--- classic parchment or modern dark panel, glowing icon, pop-in animation, and
+-- dark panel, glowing icon, pop-in animation, and
 -- they stay up while your mouse is over them.
 local function MakePanel(f)
     f.bg = f:CreateTexture(nil, "BACKGROUND")
@@ -190,44 +163,16 @@ local function MakePanel(f)
     f.lineBot = f:CreateTexture(nil, "BORDER")
     f.lineBot:SetPoint("BOTTOMLEFT"); f.lineBot:SetPoint("BOTTOMRIGHT"); f.lineBot:SetHeight(2)
     CelColor(f.lineBot, 1, 0.82, 0, 0.9)
-    f.parch = f:CreateTexture(nil, "BACKGROUND", nil, -1)
-    f.parch:SetPoint("TOPLEFT", 5, -5)
-    f.parch:SetPoint("BOTTOMRIGHT", -5, 5)
-    if f.parch:SetTexture("Interface\\Spellbook\\Spellbook-Page-1") == false then
-        CelColor(f.parch, 0.86, 0.76, 0.56, 1)
-    else
-        f.parch:SetTexCoord(0.08, 0.62, 0.12, 0.42)
-    end
-    f.border = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    f.border:SetAllPoints()
-    f.border:SetFrameLevel(f:GetFrameLevel())
-    if f.border.SetBackdrop then
-        f.border:SetBackdrop({ edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border", edgeSize = 20,
-            insets = { left = 5, right = 5, top = 5, bottom = 5 } })
-    end
 end
 
 -- texts = { { fontstring, "title" | "body" | "sub" }, ... }
 local function StylePanel(f, texts)
-    local classic = IsClassicStyle()
-    f.bg:SetShown(not classic)
-    f.lineTop:SetShown(not classic)
-    f.lineBot:SetShown(not classic)
-    f.parch:SetShown(classic)
-    f.border:SetShown(classic)
     for _, t in ipairs(texts) do
         local fs, role = t[1], t[2]
-        if classic then
-            if role == "title" then fs:SetTextColor(0.45, 0.25, 0.02)
-            elseif role == "body" then fs:SetTextColor(0.24, 0.14, 0.04)
-            else fs:SetTextColor(0.45, 0.32, 0.14) end
-            fs:SetShadowOffset(0, 0)
-        else
-            if role == "title" then fs:SetTextColor(1, 0.82, 0)
-            elseif role == "body" then fs:SetTextColor(1, 1, 1)
-            else fs:SetTextColor(0.8, 0.8, 0.8) end
-            fs:SetShadowOffset(1, -1)
-        end
+        if role == "title" then fs:SetTextColor(1, 0.82, 0)
+        elseif role == "body" then fs:SetTextColor(1, 1, 1)
+        else fs:SetTextColor(0.8, 0.8, 0.8) end
+        fs:SetShadowOffset(1, -1)
     end
 end
 
@@ -354,17 +299,16 @@ ShowNextCelebration = function()
     if not cel then BuildCelebration() end
     StylePanel(cel, { { cel.title, "title" }, { cel.line1, "body" }, { cel.line2, "sub" },
         { cel.replyLabel, "sub" } })
-    local classic = IsClassicStyle()
 
     cel.icon:SetTexture(d.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
     local col = RAID_CLASS_COLORS and RAID_CLASS_COLORS[d.class]
     local name = d.name
-    if col and not classic then
+    if col then
         name = ("|cff%02x%02x%02x%s|r"):format(col.r * 255, col.g * 255, col.b * 255, name)
     end
     cel.line1:SetText(("%s thanked you for %s"):format(name, d.spell or "your buff"))
     local xp = d.bonus > 0
-        and ((classic and "|cff1a6e1a+%d XP|r" or "|cff66ff66+%d XP|r"):format(d.bonus))
+        and ("|cff66ff66+%d XP|r"):format(d.bonus)
         or "bonus already earned today"
     cel.line2:SetText(("%s  -  your %s thank-you"):format(xp, Nth(d.count)))
 
@@ -568,6 +512,15 @@ local function CountReceived(sender, effect, senderClass, spellName)
     p.byEffect[effect] = (p.byEffect[effect] or 0) + 1
 
     local name, n = DisplayName(sender), p.byEffect[effect]
+    table.insert(db.gotHistory, 1, { t = time(), name = name, class = p.class, effect = effect })
+    while #db.gotHistory > 50 do table.remove(db.gotHistory) end
+    if ns.AddMilestone then
+        if IsMilestone(n) then
+            ns.AddMilestone({ kind = "got", n = n, effect = effect, name = name })
+        elseif IsMilestone(p.total) then
+            ns.AddMilestone({ kind = "gotTotal", n = p.total, name = name })
+        end
+    end
     if IsMilestone(n) then
         return {
             line = ("%s %s from them!"):format(Ordinal(n), spellName),
@@ -613,10 +566,9 @@ local function ShowToast(sender, spellId, effect, senderClass, preview)
     end
     t.busy = true
     StylePanel(t, { { t.who, "body" }, { t.spell, "title" }, { t.sub, "title" } })
-    local classic = IsClassicStyle()
 
     local col = RAID_CLASS_COLORS and RAID_CLASS_COLORS[senderClass]
-    local hex = (col and not classic) and ("|cff%02x%02x%02x"):format(col.r * 255, col.g * 255, col.b * 255) or ""
+    local hex = col and ("|cff%02x%02x%02x"):format(col.r * 255, col.g * 255, col.b * 255) or ""
     t.icon:SetTexture((ns.SpellIcon and ns.SpellIcon(spellId)) or "Interface\\Icons\\INV_Misc_QuestionMark")
     t.who:SetText(("%s%s%s buffed you with"):format(hex, DisplayName(sender), hex ~= "" and "|r" or ""))
     t.spell:SetText(spellName)
@@ -691,16 +643,7 @@ local function OnAddonMessage(prefix, msg, channel, sender)
     local kind, a, b, c, d = strsplit("|", msg)
     NotePeer(sender)
 
-    if kind == "B1" or kind == "G1" then
-        local spellId, effect, senderClass = tonumber(a), b, c
-        if not spellId or not effect then return end
-        if kind == "G1" and d ~= "ALL" and d ~= myClass then return end  -- class blessing, not you
-        local db = DB()
-        if senderClass and senderClass ~= "?" then
-            db.receivedByClass[senderClass] = (db.receivedByClass[senderClass] or 0) + 1
-        end
-        ShowToast(sender, spellId, effect, senderClass)
-    elseif kind == "T1" then
+    if kind == "T1" then
         Thanked(sender, "Buff Master")
     end
 end
@@ -778,14 +721,6 @@ local function ShowThanks()
         Print(("  %s: %d%%  (%d of %d)"):format(ns.ClassLabel(e.class),
             math.floor(100 * e.thanks / e.opps + 0.5), e.thanks, e.opps))
     end
-    local rec = {}
-    for class, n in pairs(db.receivedByClass) do rec[#rec + 1] = { class = class, n = n } end
-    if #rec > 0 then
-        table.sort(rec, function(x, y) return x.n > y.n end)
-        local parts = {}
-        for _, e in ipairs(rec) do parts[#parts + 1] = ("%s %d"):format(ns.ClassLabel(e.class), e.n) end
-        Print("Buffed you (Buff Master users): " .. table.concat(parts, ", "))
-    end
 end
 
 function Comm.Slash(cmd, arg)
@@ -815,9 +750,6 @@ function Comm.Slash(cmd, arg)
             Print(("  %s (%s): %d  - %s"):format(p.name or "?", ns.ClassLabel(p.class),
                 p.total, table.concat(parts, ", ")))
         end
-    elseif cmd == "share" then
-        s.shareBuffs = (arg ~= "off")
-        Print("Sharing buffs with other Buff Master users " .. (s.shareBuffs and "on" or "off"))
     elseif cmd == "toasts" then
         s.thankToasts = (arg ~= "off")
         Print("Thank-you toasts " .. (s.thankToasts and "on" or "off"))

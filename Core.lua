@@ -39,8 +39,8 @@ local function InitDB()
 
     local db = BuffMasterCharDB or {}
     BuffMasterCharDB = db
-    db.version     = db.version or 1
-    db.total       = db.total or 0         -- every recorded buff
+    db.version     = db.version or (next(db) == nil and 2 or 1)   -- new saves need no migration
+    db.total       = db.total or 0         -- buffs that earned XP
     db.xp          = db.xp or 0
     db.counted     = db.counted or 0       -- buffs that earned XP
     db.spam        = db.spam or 0          -- recorded spam refreshes
@@ -52,16 +52,25 @@ local function InitDB()
     db.buffXP      = db.buffXP or {}       -- effect -> XP (buff levels)
     db.durations   = db.durations or {}    -- spell name -> real duration read from auras
     db.manaSpent   = db.manaSpent or 0     -- mana spent on buffs for other players
-    db.manaWasted  = db.manaWasted or 0    -- ...on casts that earned no XP
+    db.manaWasted  = db.manaWasted or 0    -- ...the wasted part (no XP, or recast early)
     db.manaByEffect = db.manaByEffect or {} -- effect -> mana
-    db.refreshes   = db.refreshes or 0     -- all refreshes (counted or spam)
+    db.refreshes   = db.refreshes or 0     -- refreshes that earned XP ("renewed in time")
     db.bySpell     = db.bySpell or {}
     db.byTier      = db.byTier or {}
     db.byClass     = db.byClass or {}      -- class token ("PALADIN") -> count
     db.bySpellClass = db.bySpellClass or {} -- spell name -> class token -> count
     db.strangers   = db.strangers or {}    -- guid -> true (unique strangers)
     db.strangerCount = db.strangerCount or 0
+    -- Everyone you've buffed. Only strangers were remembered at first.
+    if not db.heroes then
+        db.heroes, db.heroCount = {}, 0
+        for guid in pairs(db.strangers) do
+            db.heroes[guid] = true
+            db.heroCount = db.heroCount + 1
+        end
+    end
     db.history     = db.history or {}
+    db.milestones  = db.milestones or {}   -- newest first: { t, kind, n, effect, name }
     db.lastCast    = db.lastCast or {}     -- guid -> family -> { t, d, s }
 
     -- Drop expired lastCast entries so the table doesn't grow forever.
@@ -164,6 +173,30 @@ end
 ---------------------------------------------------------------------------
 -- Recording
 ---------------------------------------------------------------------------
+-- Chronicle milestones (stats book). kind: "given", "givenTotal", "got", "gotTotal".
+local function AddMilestone(m)
+    local list = BuffMasterCharDB.milestones
+    m.t = m.t or time()
+    table.insert(list, 1, m)
+    while #list > 50 do table.remove(list) end
+end
+ns.AddMilestone = AddMilestone
+
+local function InList(list, n)
+    for _, v in ipairs(list or {}) do if v == n then return true end end
+    return false
+end
+
+-- Buffs given of one effect, all ranks and group versions together.
+local function GivenOfEffect(db, effect)
+    local n = 0
+    for spell, c in pairs(db.bySpell) do
+        local def = byName[spell]
+        if def and (def.effect or def.family) == effect then n = n + c end
+    end
+    return n
+end
+
 local function CheckRankUp(oldXP, newXP)
     local oldIdx = L.RankFor(oldXP, C.ranks)
     local newIdx, rank = L.RankFor(newXP, C.ranks)
@@ -201,73 +234,218 @@ ns.ClassLabel = function(class)
     return (LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[class]) or class or "?"
 end
 
-local function Record(subevent, destGUID, destName, inGroup, spellName, def, class, snap)
+-- Rank of a spell ID. Ranks share a name, and IDs don't always go up with
+-- rank (Mark of the Wild 4 has a lower ID than rank 3), so ask the client for
+-- the "Rank N" text and fall back to the known ID lists.
+local RANKS = {
+    { 1126, 5232, 6756, 5234, 8907, 9884, 9885 }, { 21849, 21850 },        -- Mark / Gift of the Wild
+    { 467, 782, 1075, 8914, 9756, 9910 },                                  -- Thorns
+    { 1243, 1244, 1245, 2791, 10937, 10938 }, { 21562, 21564 },            -- Fortitude
+    { 14752, 14818, 14819, 27841 }, { 976, 10957, 10958 },                 -- Spirit, Shadow Protection
+    { 1459, 1460, 1461, 10156, 10157 },                                    -- Arcane Intellect
+    { 1008, 8455, 10169, 10170 }, { 604, 8450, 8451, 10173, 10174 },       -- Amplify / Dampen Magic
+    { 19740, 19834, 19835, 19836, 19837, 19838, 25291 }, { 25782, 25916 }, -- Might
+    { 19742, 19850, 19852, 19853, 19854, 25290 }, { 25894, 25918 },        -- Wisdom
+    { 19977, 19978, 19979 }, { 20911, 20912, 20913, 20914 },               -- Light, Sanctuary
+}
+local rankOf = {}
+for _, ids in ipairs(RANKS) do
+    for i, id in ipairs(ids) do rankOf[id] = i end
+end
+local function SpellRank(id)
+    if not id or (issecretvalue and issecretvalue(id)) then return nil end
+    local get = (C_Spell and C_Spell.GetSpellSubtext) or GetSpellSubtext
+    if get then
+        local ok, text = pcall(get, id)
+        local n = ok and type(text) == "string" and tonumber(text:match("(%d+)"))
+        if n then return n end
+    end
+    return rankOf[id]
+end
+
+-- Work out how a cast landed (L.Outcome).
+--   last : your own previous cast of this family on them, if it should still be running
+-- Returns outcome, before (what was on them, or nil), removedEarly
+local function JudgeCast(def, effect, spellName, rank, misfit, last, snap, now)
+    local before
+    local running = last and last.d and now - last.t < last.d and last or nil
+    local own
+    if running then
+        local ld = byName[running.s]
+        own = {
+            rem = running.d - (now - running.t), dur = running.d, s = running.s,
+            rank = running.s == spellName and running.r or nil,
+            same = ld ~= nil and (ld.effect or ld.family) == effect,
+        }
+    end
+    local m = snap and snap.mine[def.family]
+    if snap then
+        local a = snap.auras and snap.auras[effect]
+        if a then
+            -- Ranks only compare within one spell (not Prayer against Power Word).
+            before = { rem = a.rem, dur = a.dur, s = a.s,
+                rank = a.s == spellName and a.rank or nil, same = true }
+            if not a.rem and m and own and own.same then   -- time hidden: use our record
+                before.rem, before.dur = own.rem, own.dur
+            end
+        elseif m and m.effect ~= effect then
+            before = { rem = m.rem, dur = m.dur, s = m.s, same = false }
+        end
+    else
+        before = own
+    end
+
+    local outcome = L.Outcome(misfit, before, rank, C.outcome)
+    local removedEarly = false
+    if outcome == "fresh" and snap and not m and own and not L.NearExpiry(own.rem, own.dur, C.outcome) then
+        -- Your buff is gone but should still be running. We can't tell a
+        -- right-click cancel from a dispel or death, and trusting "gone" would
+        -- let a friend farm XP by cancelling and asking again.
+        removedEarly = true
+        before = own
+        outcome = (own.dur - own.rem < C.outcome.spam) and "spam" or "early"
+    elseif outcome == "upgrade" and running and running.hr and rank and rank <= running.hr then
+        -- They already had this rank from you: no farming by swapping ranks.
+        local rem, dur = before.rem, before.dur
+        outcome = (rem and dur and dur - rem < C.outcome.spam) and "spam" or "early"
+    end
+    return outcome, before, removedEarly
+end
+
+-- One-time: start the tallies from the history (the last 200 buffs). Ranks
+-- weren't saved, so old upgrades can't be told apart from early refreshes.
+local function BackfillOutcomes(db)
+    if db.outcomes then return end
+    db.outcomes = {}
+    local lastAt = {}   -- target + effect -> time
+    local history = db.history or {}
+    for i = #history, 1, -1 do   -- oldest first
+        local h = history[i]
+        local def = h.spell and byName[h.spell]
+        if def then
+            local e = def.effect or def.family
+            local key = tostring(h.target) .. "|" .. e
+            local kind
+            if h.kind == "misfit" then kind = "wasted"
+            elseif h.kind == "fresh" then kind = "fresh"
+            elseif h.kind == "refresh" or h.kind == "refresh_unknown" then kind = "ontime"
+            elseif h.kind == "spam" and lastAt[key] and (h.t or 0) - lastAt[key] < C.outcome.spam then kind = "spam"
+            else kind = "early" end
+            lastAt[key] = h.t or 0
+            local o = db.outcomes[e] or {}
+            db.outcomes[e] = o
+            o[kind] = (o[kind] or 0) + 1
+        end
+    end
+end
+
+local function Record(subevent, destGUID, destName, inGroup, spellName, def, class, snap, spellID)
     local db, s = BuffMasterCharDB, Settings()
     local now = time()
     local effect = def.effect or def.family
 
     db.lastCast[destGUID] = db.lastCast[destGUID] or {}
     local last = db.lastCast[destGUID][def.family]
+    local rank = SpellRank(spellID)
 
-    -- If we could read the target's buffs, use the real time left on your buff.
-    -- If your buff is gone but our record says it should still be running, keep
-    -- the record: we can't tell a right-click cancel from a dispel or death, and
-    -- trusting "gone" would let a friend farm XP by cancelling and asking again.
     local duplicate, smart, mine, known = L.AuraVerdict(def, snap)
-    local removedEarly = false
-    if known then
-        if mine and mine.rem and mine.dur and mine.dur > 0 then
-            last = { t = now - (mine.dur - mine.rem), d = mine.dur, s = mine.s }
-            db.durations[mine.s] = math.floor(mine.dur + 0.5)
-        elseif not mine and last and (now - last.t) < last.d then
-            removedEarly = true
-        end
+    if known and mine and mine.rem and mine.dur and mine.dur > 0 then
+        db.durations[mine.s] = math.floor(mine.dur + 0.5)
     end
 
     local misfit = def.manaOnly and def.group ~= "all" and class
         and C.noManaClasses[class] and true or false
 
-    local kind, remaining = L.Classify(last, now, subevent, s.refreshWindow, spellName)
-    kind = L.Judge(kind, misfit, duplicate)
-    local record, earnsXP = L.Decide(kind, s.spamMode)
+    local outcome, before, removedEarly =
+        JudgeCast(def, effect, spellName, rank, misfit, last, snap, now)
+    -- A good cast of the wrong blessing (Might on a mage) is "inefficient".
+    local fits = C.poorFit[effect]
+    local better = class and L.BetterBuff(fits and fits[class], ns.KnownEffects, snap and snap.others)
+    if better and (outcome == "fresh" or outcome == "ontime" or outcome == "upgrade") then
+        outcome = "inefficient"
+    end
+    local remaining = before and before.rem
+    local kind = L.Kind(outcome, duplicate, before and not before.same)
+    local record, share = L.Decide(outcome, before, s.spamMode)
 
-    -- Always remember the latest cast, even if it isn't recorded.
+    -- Always remember the latest cast, even if it isn't recorded. `hr` is the
+    -- highest rank you've had on them without a break.
+    local hr = rank
+    if last and last.hr and last.s == spellName and now - last.t < last.d then
+        hr = math.max(hr or 0, last.hr)
+    end
     db.lastCast[destGUID][def.family] = {
-        t = now, d = db.durations[spellName] or def.duration, s = spellName }
+        t = now, d = db.durations[spellName] or def.duration, s = spellName, r = rank, hr = hr }
 
     if not record then
         if debug then Print(("ignored %s: %s on %s"):format(kind, spellName, destName)) end
-        return kind, false
+        return kind, 0
     end
+
+    db.outcomes = db.outcomes or {}
+    local tally = db.outcomes[effect] or {}
+    db.outcomes[effect] = tally
+    tally[outcome] = (tally[outcome] or 0) + 1
 
     local tier = TierFor(destName, inGroup)
-    local xp = earnsXP and (C.xp[tier] or 0) or 0
-    smart = smart and earnsXP
+    local xp = C.xp[tier] or 0
+    if better and share == 1 then
+        xp = math.floor(xp * C.poorFitXP + 0.5)
+    else
+        xp = L.PartialXP(xp * (better and C.poorFitXP or 1), share)
+    end
+    local earnsXP = xp > 0
+    better = earnsXP and better or nil
+    smart = smart and earnsXP and share == 1 and not better
     if smart then xp = xp + (C.smartBonus or 0) end
 
-    db.total = db.total + 1
-    db.bySpell[spellName] = (db.bySpell[spellName] or 0) + 1
-    db.byTier[tier] = (db.byTier[tier] or 0) + 1
-    if class then
-        db.byClass[class] = (db.byClass[class] or 0) + 1
-        local sc = db.bySpellClass[spellName] or {}
-        db.bySpellClass[spellName] = sc
-        sc[class] = (sc[class] or 0) + 1
-    end
-    -- Spam recasts underwater don't count as another rescue.
-    local swimming = def.swim and kind ~= "spam" and kind ~= "overwrite"
-        and IsSwimming and IsSwimming() and true or false
-    if swimming then db.swimRescues = db.swimRescues + 1 end
-    if kind == "overwrite" then db.overwrites = db.overwrites + 1
-    elseif kind == "misfit" then db.misfits = db.misfits + 1
-    elseif kind == "duplicate" then db.duplicates = db.duplicates + 1
-    elseif kind ~= "fresh" then db.refreshes = db.refreshes + 1 end
-    if kind == "spam" then db.spam = db.spam + 1 end
-    if smart then db.smartPicks = db.smartPicks + 1 end
-    if earnsXP then db.counted = db.counted + 1 end
-    if tier == "stranger" and not db.strangers[destGUID] then
-        db.strangers[destGUID] = true
-        db.strangerCount = db.strangerCount + 1
+    -- Only buffs that earn XP count toward totals, per-buff, per-class and
+    -- per-tier numbers. The rest (too soon, overwritten, already had it,
+    -- Wisdom on a warrior) are only counted in their own "no XP" tallies.
+    local swimming = false
+    if earnsXP then
+        db.total = db.total + 1
+        db.counted = db.counted + 1
+        -- Buff time given (stats tome): early casts only add what was used up.
+        local secs = (def.duration or 0) * share
+        db.buffSeconds = (db.buffSeconds or 0) + secs
+        db.timeByEffect = db.timeByEffect or {}
+        db.timeByEffect[effect] = (db.timeByEffect[effect] or 0) + secs
+        db.bySpell[spellName] = (db.bySpell[spellName] or 0) + 1
+        local ofEffect = GivenOfEffect(db, effect)
+        if InList(C.givenMilestones, ofEffect) then
+            AddMilestone({ t = now, kind = "given", n = ofEffect, effect = effect })
+        end
+        if InList(C.givenTotalMilestones, db.total) then
+            AddMilestone({ t = now, kind = "givenTotal", n = db.total })
+        end
+        db.byTier[tier] = (db.byTier[tier] or 0) + 1
+        if class then
+            db.byClass[class] = (db.byClass[class] or 0) + 1
+            local sc = db.bySpellClass[spellName] or {}
+            db.bySpellClass[spellName] = sc
+            sc[class] = (sc[class] or 0) + 1
+        end
+        swimming = def.swim and IsSwimming and IsSwimming() and true or false
+        if swimming then db.swimRescues = db.swimRescues + 1 end
+        if outcome == "ontime" or outcome == "upgrade" then db.refreshes = db.refreshes + 1 end   -- renewed in time
+        if smart then db.smartPicks = db.smartPicks + 1 end
+        if tier == "stranger" and not db.strangers[destGUID] then
+            db.strangers[destGUID] = true
+            db.strangerCount = db.strangerCount + 1
+        end
+        if not db.heroes[destGUID] then
+            db.heroes[destGUID] = true
+            db.heroCount = db.heroCount + 1
+        end
+    else
+        db.noXP = (db.noXP or 0) + 1
+        db.noXPByEffect = db.noXPByEffect or {}
+        db.noXPByEffect[effect] = (db.noXPByEffect[effect] or 0) + 1
+        if kind == "overwrite" then db.overwrites = db.overwrites + 1
+        elseif kind == "misfit" then db.misfits = db.misfits + 1
+        elseif kind == "duplicate" then db.duplicates = db.duplicates + 1
+        else db.spam = db.spam + 1 end
     end
 
     local oldXP = db.xp
@@ -277,25 +455,31 @@ local function Record(subevent, destGUID, destName, inGroup, spellName, def, cla
 
     table.insert(db.history, 1, {
         t = now, spell = spellName, target = destName, tier = tier, class = class,
-        swim = swimming or nil, smart = smart or nil,
+        swim = swimming or nil, smart = smart or nil, poor = better or nil,
         kind = kind, xp = xp,
     })
     while #db.history > C.historySize do table.remove(db.history) end
 
     if s.chatLog then
         local note = (xp > 0) and ("+" .. xp .. " XP") or "no XP"
-        if kind == "spam" and removedEarly then
+        if removedEarly then
             note = note .. ", their buff was removed early"
-        elseif kind == "spam" then
+        elseif kind == "spam" or kind == "early" then
             note = note .. (", %ds left"):format(remaining or 0)
+        elseif kind == "upgrade" then
+            note = note .. ", upgrade"
         elseif kind == "overwrite" then
-            note = note .. (", overwrote %s with %ds left"):format(last and last.s or "?", remaining or 0)
+            note = note .. (", overwrote %s with %ds left"):format(before and before.s or "?", remaining or 0)
         elseif kind == "misfit" then
             note = note .. ", |cffff9933wasted on a " .. ClassLabel(class) .. "|r"
         elseif kind == "duplicate" then
             note = note .. ", |cffff9933they already had it|r"
-        elseif kind ~= "fresh" then
+        elseif kind ~= "fresh" and kind ~= "inefficient" then
             note = note .. ", refresh"
+        end
+        if better then
+            local info = effectInfo[better]
+            note = note .. ", |cffff9933inefficient, " .. (info and info.label or better) .. " was better|r"
         end
         if smart then note = note .. ", |cff66ff66smart pick +" .. C.smartBonus .. "|r" end
         if swimming then note = note .. ", |cff66ccffwater rescue!|r" end
@@ -305,11 +489,10 @@ local function Record(subevent, destGUID, destName, inGroup, spellName, def, cla
     CheckRankUp(oldXP, db.xp)
     CheckBuffLevelUp(effect, oldBuffXP, db.buffXP[effect])
 
-    -- Let the target know (if they run Buff Master) so they can thank you.
-    if ns.Comm and kind ~= "spam" and kind ~= "overwrite" then
+    -- Track it as a thank-you opportunity for the thanks-by-class stats.
+    if ns.Comm and earnsXP then
         local ok, err = pcall(ns.Comm.OnBuffGiven, {
             name = destName, class = class, spellId = def.ids[1], effect = effect,
-            group = def.group and inGroup, groupClass = def.group == "class" and class or nil,
         })
         if not ok and debug then Print("debug: comm error: " .. tostring(err)) end
     end
@@ -317,7 +500,7 @@ local function Record(subevent, destGUID, destName, inGroup, spellName, def, cla
         ns.UI.Update()
         ns.UI.Popup(def.icon, xp)
     end
-    return kind, earnsXP
+    return kind, earnsXP and share or 0
 end
 
 ---------------------------------------------------------------------------
@@ -390,7 +573,8 @@ end
 local function ScanUnit(unit, quiet)
     if not unit or not UnitExists(unit) then return nil end
     local ok, snap = pcall(function()
-        local snap = { mine = {}, others = {}, othersFamily = {} }
+        -- auras: effect -> { rem, dur, s, rank }, whoever cast it
+        local snap = { mine = {}, others = {}, othersFamily = {}, auras = {} }
         local t = GetTime()
         for i = 1, 40 do
             local name, id, src, dur, exp = ReadAura(unit, i)
@@ -398,6 +582,15 @@ local function ScanUnit(unit, quiet)
             if not name then break end
             local def = byName[name] or (id and byId[id])
             if def then
+                -- Own pcall: hidden times must not spoil the rest of the scan.
+                pcall(function()
+                    local e = def.effect or def.family
+                    local a = { s = name }
+                    snap.auras[e] = a
+                    if IsSecret(dur) or IsSecret(exp) then return end
+                    if dur and dur > 0 and exp and exp > 0 then a.rem, a.dur = exp - t, dur end
+                    a.rank = SpellRank(id)
+                end)
                 if src and UnitIsUnit(src, "player") then
                     snap.mine[def.family] = {
                         rem = (exp and exp > 0) and (exp - t) or nil, dur = dur, s = name,
@@ -440,7 +633,7 @@ local function OnCastSent(target, castGUID, spellID)
     end
 end
 
-local function RecordUnit(unit, spellName, def, snaps)
+local function RecordUnit(unit, spellName, def, snaps, spellID)
     if not unit then return end
     if not UnitExists(unit) or not UnitIsPlayer(unit) or UnitIsUnit(unit, "player") then
         if debug then Print("debug: " .. unit .. " is not another player, skipped") end
@@ -454,9 +647,9 @@ local function RecordUnit(unit, spellName, def, snaps)
     if debug then
         Print(("debug: %s buffs %s"):format(tostring(name), snap and "read" or "not readable"))
     end
-    local ok, kind, earns = pcall(Record, "SPELL_AURA_APPLIED", guid, name, inGroup, spellName, def, class, snap)
+    local ok, kind, share = pcall(Record, "SPELL_AURA_APPLIED", guid, name, inGroup, spellName, def, class, snap, spellID)
     if not ok then Print("|cffff6060Record error:|r " .. tostring(kind)) return end
-    return kind, earns
+    return kind, share
 end
 
 local function Commas(n)
@@ -481,7 +674,7 @@ local function ManaCost(spellID)
     return 0
 end
 
--- Called once per cast (group buffs too). `res` = { any, earned } from the targets it hit.
+-- Called once per cast (group buffs too). `res` = { any, share } from the targets it hit.
 local function SpendMana(def, spellID, res)
     if not res.any then return end
     local cost = ManaCost(spellID)
@@ -493,12 +686,117 @@ local function SpendMana(def, spellID, res)
     if newIdx > oldIdx then
         Print(("|cff4da6ffYou are now a %s!|r (%s mana spent on others)"):format(tier.name, Commas(db.manaSpent)))
     end
-    db.manaByEffect[effect] = (db.manaByEffect[effect] or 0) + cost
-    if not res.earned then db.manaWasted = db.manaWasted + cost end
-    if debug then Print(("debug: %d mana%s"):format(cost, res.earned and "" or " (wasted)")) end
+    local useful = math.floor(cost * (res.share or 0) + 0.5)
+    local wasted = cost - useful
+    if useful > 0 then
+        db.manaByEffect[effect] = (db.manaByEffect[effect] or 0) + useful
+    end
+    if wasted > 0 then
+        db.manaWasted = db.manaWasted + wasted
+        db.manaWastedByEffect = db.manaWastedByEffect or {}
+        db.manaWastedByEffect[effect] = (db.manaWastedByEffect[effect] or 0) + wasted
+    end
+    if debug then Print(("debug: %d mana (%d wasted)"):format(cost, wasted)) end
 end
 
 
+
+-- One-time (save version 2): totals used to include buffs that earned no XP.
+-- Take those back out using the history (the last 200 buffs; anything older
+-- can't be told apart, so a little may remain in very old saves).
+local function MigrateXPOnly(db)
+    if (db.version or 1) >= 2 then return end
+    local function Dec(t, k, n)
+        if t and k and t[k] then t[k] = math.max(0, t[k] - (n or 1)) end
+    end
+    local noXP = 0
+    for _, h in ipairs(db.history or {}) do
+        if (h.xp or 0) == 0 then
+            noXP = noXP + 1
+            local def = byName[h.spell]
+            Dec(db.bySpell, h.spell)
+            if h.tier then Dec(db.byTier, h.tier) end
+            if h.class then
+                Dec(db.byClass, h.class)
+                Dec(db.bySpellClass[h.spell], h.class)
+            end
+            if def and db.buffSeconds then db.buffSeconds = math.max(0, db.buffSeconds - (def.duration or 0)) end
+            if h.swim then db.swimRescues = math.max(0, (db.swimRescues or 0) - 1) end
+            if def then
+                local e = def.effect or def.family
+                db.noXPByEffect = db.noXPByEffect or {}
+                db.noXPByEffect[e] = (db.noXPByEffect[e] or 0) + 1
+            end
+        end
+    end
+    db.noXP = math.max(noXP, (db.total or 0) - (db.counted or 0))
+    db.refreshes = math.max(0, (db.refreshes or 0) - (db.spam or 0))
+    db.total = db.counted or 0
+    db.version = 2
+end
+
+-- Buffs you put on yourself (Received page: "(215 self cast)"). Counts casts;
+-- no XP and nothing else in the stats.
+-- Your full name. This client can give two-word names ("Peeta Surname") in
+-- some places and only the first word in others (UnitName), so take the
+-- longest one any API offers, plus one learned from casting on yourself.
+local function StripRealm(n)
+    if type(n) ~= "string" then return nil end
+    return (n:gsub("%-.*$", ""))
+end
+
+function ns.PlayerFullName()
+    local best = UnitName("player") or ""
+    local function Try(n)
+        n = StripRealm(n)
+        if n and #n > #best and n:find(best, 1, true) == 1 then best = n end
+    end
+    pcall(function() Try(GetUnitName and GetUnitName("player", false)) end)
+    pcall(function() Try(UnitFullName and UnitFullName("player")) end)
+    Try(BuffMasterCharDB and BuffMasterCharDB.fullName)
+    return best ~= "" and best or nil
+end
+
+-- A self-cast target name like "Peeta Surname" tells us the full name.
+local function LearnFullName(targetName)
+    local n = StripRealm(targetName)
+    local me = UnitName("player")
+    if n and me and n:find(" ", 1, true) and n:match("^(%S+)") == me then
+        BuffMasterCharDB.fullName = n
+    end
+end
+
+local function CountSelfCast(def, targetName)
+    pcall(LearnFullName, targetName)
+    local selfHit
+    if def.group == "all" then
+        selfHit = true
+    else
+        local unit = FindUnit(targetName)
+        local me = UnitName("player")
+        local short = StripRealm(targetName)
+        local full = ns.PlayerFullName and ns.PlayerFullName()
+        if not short or short == "" then
+            selfHit = true
+        elseif unit then
+            selfHit = UnitIsUnit(unit, "player") and true or false
+        else
+            -- The cast target can be the two-word name ("Peeta Surname") while
+            -- UnitName gives only "Peeta". No other unit matched, so it's you
+            -- if the first word (or the whole name) is yours.
+            selfHit = short == me or short == full or short:match("^(%S+)") == me
+        end
+        if not selfHit and def.group == "class" and unit then
+            selfHit = select(2, UnitClass(unit)) == select(2, UnitClass("player"))
+        end
+    end
+    if not selfHit then return end
+    local db = BuffMasterCharDB
+    db.selfByEffect = db.selfByEffect or {}
+    local effect = def.effect or def.family
+    db.selfByEffect[effect] = (db.selfByEffect[effect] or 0) + 1
+    if ns.StatsRefresh then ns.StatsRefresh() end
+end
 
 local function OnCastSucceeded(castGUID, spellID)
     local p = pending[castGUID]
@@ -516,11 +814,13 @@ local function OnCastSucceeded(castGUID, spellID)
             tostring(targetName), def and "|cff00ff00TRACKED|r" or "|cffff6060not tracked|r"))
     end
     if not def then return end
+    pcall(CountSelfCast, def, targetName)
 
     local res = {}
-    local function Tally(kind, earns)
+    -- Group casts count at their best target's share.
+    local function Tally(kind, share)
         if kind then res.any = true end
-        if earns then res.earned = true end
+        res.share = math.max(res.share or 0, share or 0)
     end
 
     if def.group then
@@ -532,12 +832,12 @@ local function OnCastSucceeded(castGUID, spellID)
             if UnitExists(u) and not UnitIsUnit(u, "player") and UnitIsConnected(u)
                 and not UnitIsDeadOrGhost(u) and InRange(u)
                 and (def.group == "all" or select(2, UnitClass(u)) == class) then
-                Tally(RecordUnit(u, spellName, def, snaps))
+                Tally(RecordUnit(u, spellName, def, snaps, spellID))
                 hit = hit + 1
             end
         end
         if hit == 0 and unit and not (UnitInParty(unit) or UnitInRaid(unit)) then
-            Tally(RecordUnit(unit, spellName, def, snaps))  -- e.g. Greater Blessing on someone outside the group
+            Tally(RecordUnit(unit, spellName, def, snaps, spellID))  -- e.g. Greater Blessing on someone outside the group
         end
         SpendMana(def, spellID, res)
         return
@@ -557,7 +857,7 @@ local function OnCastSucceeded(castGUID, spellID)
             end
         end
     end
-    Tally(RecordUnit(unit, spellName, def, snaps))
+    Tally(RecordUnit(unit, spellName, def, snaps, spellID))
     SpendMana(def, spellID, res)
 end
 
@@ -565,6 +865,7 @@ end
 -- Buff suggestions for your target
 ---------------------------------------------------------------------------
 local knownEffects, effectDef, effectFamily, manaOnly = {}, {}, {}, {}
+ns.KnownEffects = knownEffects   -- wiped and refilled in place by RefreshKnown
 
 local function IsKnown(id)
     if IsPlayerSpell and IsPlayerSpell(id) then return true end
@@ -695,7 +996,7 @@ local function UpdateSuggestion()
         known = knownEffects, class = class, listKey = listKey, role = role,
         noMana = C.noManaClasses[class] or false,
         swimming = IsSwimming and IsSwimming() or false,
-        window = Settings().refreshWindow,
+        outcome = C.outcome,
         others = snap and snap.others, mine = snap and snap.mine,
         effectFamily = effectFamily, manaOnly = manaOnly,
     })
@@ -730,8 +1031,8 @@ local function ShowStats()
     local _, rank, nextRank = L.RankFor(db.xp, C.ranks)
     Print(("Rank: |cffffd100%s|r  (%d XP%s)"):format(rank.name, db.xp,
         nextRank and (", %d to %s"):format(nextRank.xp - db.xp, nextRank.name) or ", max rank"))
-    Print(("Buffs given: %d  (counted %d, spam %d, overwrites %d, refreshes %d)"):format(
-        db.total, db.counted, db.spam, db.overwrites, db.refreshes))
+    Print(("Buffs given: %d  (renewed in time %d)  |  no XP: %d  (too soon %d, overwrites %d)"):format(
+        db.total, db.refreshes, db.noXP or 0, db.spam, db.overwrites))
     Print(("By tier: strangers %d, guild %d, party %d, instance %d  |  unique strangers %d"):format(
         db.byTier.stranger or 0, db.byTier.guild or 0, db.byTier.party or 0,
         db.byTier.instance or 0, db.strangerCount))
@@ -760,17 +1061,15 @@ end
 
 local function Help()
     Print("Commands:")
-    Print("  /buffmaster - stats window (or Shift-click the tracker)")
+    Print("  /buffmaster - stats book (or right-click the tracker)")
     Print("  /buffmaster print - stats in chat")
     Print("  /buffmaster history [n] - recent buffs")
     Print("  /buffmaster spam noxp|full|ignore - how near-duplicate refreshes are treated")
-    Print("  /buffmaster window <percent> - refresh window (default 20)")
     Print("  /buffmaster chat on|off - per-buff chat lines")
     Print("  /buffmaster reset confirm - wipe this character's stats")
     Print("  /buffmaster ui - show/hide the tracker window")
     Print("  /buffmaster lock - lock/unlock the window position")
     Print("  /buffmaster uireset - move the window back to the middle")
-    Print("  /buffmaster style classic|modern - parchment (spellbook-like) or dark window")
     Print("  /buffmaster testpopup - preview the XP popup")
     Print("  /buffmaster suggest on|off - suggest a buff for your target")
     Print("  /buffmaster bind <key> - key that casts the suggested buff (out of combat)")
@@ -779,8 +1078,7 @@ local function Help()
     Print("  /buffmaster thankback - thank whoever buffed you last (macro this!)")
     Print("  /buffmaster received - who buffs you most")
     Print("  /buffmaster testthanks - preview the thank-you toast")
-    Print("  /buffmaster settings - settings window (or right-click the tracker)")
-    Print("  /buffmaster share on|off - tell buffed players (Buff Master users) it was you")
+    Print("  /buffmaster settings - settings window (or Shift-click the tracker)")
     Print("  /buffmaster toasts on|off - 'X buffed you [Thank]' popups")
     Print("  /buffmaster status - diagnostics (APIs, watchlist, GUID)")
     Print("  /buffmaster debug - toggle debug output")
@@ -820,14 +1118,6 @@ SlashCmdList.BUFFMASTER = function(msg)
         else
             Print("Spam mode is '" .. s.spamMode .. "'. Use: noxp, full, or ignore.")
         end
-    elseif cmd == "window" then
-        local pct = tonumber(arg)
-        if pct and pct > 0 and pct <= 100 then
-            s.refreshWindow = pct / 100
-            Print(("Refresh window: %d%%"):format(pct))
-        else
-            Print(("Refresh window is %d%%. Use a number from 1 to 100."):format(s.refreshWindow * 100))
-        end
     elseif cmd == "chat" then
         s.chatLog = (arg ~= "off")
         Print("Chat lines " .. (s.chatLog and "on" or "off"))
@@ -863,13 +1153,6 @@ SlashCmdList.BUFFMASTER = function(msg)
         ns.TestPopup()
     elseif cmd == "settings" or cmd == "config" or cmd == "options" then
         if ns.OpenSettings then ns.OpenSettings() end
-    elseif cmd == "style" then
-        local st = ns.UI.SetStyle(arg)
-        if st then
-            Print("Window style: " .. st)
-        else
-            Print("Use: /buffmaster style classic   or   /buffmaster style modern")
-        end
     elseif cmd == "uireset" then
         ns.UI.ResetPosition()
         Print("Window position reset")
@@ -930,6 +1213,29 @@ f:SetScript("OnEvent", function(self, event, ...)
         if not ok then
             watchError = tostring(err)
             Print("|cffff6060Watchlist error:|r " .. watchError)
+        end
+        local db = BuffMasterCharDB
+        pcall(MigrateXPOnly, db)
+        pcall(BackfillOutcomes, db)
+        -- One-time backfill of buff time given, for saves from before it was tracked.
+        if db.buffSeconds == nil then
+            local secs = 0
+            for name, n in pairs(db.bySpell) do
+                local def = byName[name]
+                if def then secs = secs + n * (def.duration or 0) end
+            end
+            db.buffSeconds = secs
+        end
+        -- Same, split by buff (the Given page adds these up).
+        if db.timeByEffect == nil then
+            db.timeByEffect = {}
+            for name, n in pairs(db.bySpell) do
+                local def = byName[name]
+                if def then
+                    local e = def.effect or def.family
+                    db.timeByEffect[e] = (db.timeByEffect[e] or 0) + n * (def.duration or 0)
+                end
+            end
         end
         if IsInGuild() then
             if C_GuildInfo and C_GuildInfo.GuildRoster then C_GuildInfo.GuildRoster()

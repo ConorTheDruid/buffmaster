@@ -17,7 +17,15 @@ ns.Config = {
         { name = "Bronze",   xp = 100 },
         { name = "Silver",   xp = 1000 },
         { name = "Gold",     xp = 5000 },
+        { name = "Platinum", xp = 15000 },
+        { name = "Diamond",  xp = 40000 },
     },
+
+    -- Chronicle milestones (purple trophy lines in the stats book).
+    -- Buffs given of one kind ("Blessed 100 people with [icon]"):
+    givenMilestones = { 50, 100, 250, 500, 1000, 2500, 5000, 10000 },
+    -- All buffs given together:
+    givenTotalMilestones = { 250, 500, 1000, 2500, 5000, 10000, 25000 },
 
     -- Defaults for player settings (saved account-wide in BuffMasterDB.settings).
     defaults = {
@@ -26,16 +34,33 @@ ns.Config = {
         --   "full"   = count and earn XP anyway
         --   "ignore" = don't record it at all
         spamMode = "noxp",
-        -- A refresh earns XP if less than this fraction of the buff's duration was left.
-        refreshWindow = 0.20,
         -- Print a chat line for each buff (milestones always print).
         chatLog = false,
-        -- Tell players you buff (if they run Buff Master) so they can thank you.
-        shareBuffs = true,
-        -- Show a "X buffed you [Thank]" toast when a Buff Master user buffs you.
+        -- Show a "X buffed you [Thank]" toast when another player buffs you.
         thankToasts = true,
         -- Suggest a buff when you target a friendly player.
         suggest = true,
+    },
+
+    -- How a cast counts (Given page: "How they landed"), in seconds. Fresh, on
+    -- time and upgrade earn full XP; early earns the share of the buff that was
+    -- used up; spam and wasted earn nothing.
+    outcome = {
+        onTime = 300,    -- refreshing with this much time left or less is "on time"
+        onTimeMax = 0.5, -- ...but never more than this fraction of the buff (5 min blessings)
+        spam = 60,       -- recast within this long of the last application
+    },
+
+    -- Each class's buffs and the level they unlock at (Summary page). The level
+    -- is only a fallback for when the game doesn't give one. `item` buffs come
+    -- from an item, not the spellbook, so the level alone decides.
+    classBuffs = {
+        PALADIN = { { "might", 4 }, { "wisdom", 14 }, { "kings", 20 }, { "salvation", 26 },
+                    { "sanctuary", 30 }, { "light", 40 } },
+        PRIEST  = { { "fortitude", 1 }, { "spirit", 30 }, { "shadowprot", 30 } },
+        MAGE    = { { "intellect", 1 }, { "dampen", 12 }, { "amplify", 18 } },
+        DRUID   = { { "wild", 1 }, { "thorns", 6 } },
+        WARLOCK = { { "breath", 16 }, { "soulstone", 18, item = true } },
     },
 
     historySize = 200,
@@ -84,6 +109,17 @@ ns.Config = {
     -- another paladin's (e.g. Might on a warrior who already has Kings).
     smartBonus = 2,
 
+    -- Poor fits ("Inefficient"): effect -> target class -> better effects. Earns half XP (and no
+    -- smart bonus) if the target lacks one of the better buffs and you know it.
+    poorFit = {
+        might = {
+            MAGE    = { "wisdom", "kings" },
+            PRIEST  = { "wisdom", "kings" },
+            WARLOCK = { "wisdom", "kings" },
+        },
+    },
+    poorFitXP = 0.5,
+
     -- Buff levels: each buff effect levels up on its own with the XP it earns.
     -- Level n -> n+1 needs buffLevelBase * n XP (50, 100, 150, ...).
     buffLevelBase = 50,
@@ -122,6 +158,42 @@ ns.Config = {
             { effect = "breath", swim = true },
             -- Shadow Protection, Amplify / Dampen Magic: situational, not suggested.
         },
+    },
+
+    -- Stats tome: fonts. The "hand" font (sentences, captions) is a bundled
+    -- font file. Until you add one, the game's normal font is used. To use
+    -- IM Fell English, put the .ttf files in BuffMaster\media\fonts\ and set:
+    --   hand       = "Interface\\AddOns\\BuffMaster\\media\\fonts\\IMFellEnglish-Regular.ttf",
+    --   handItalic = "Interface\\AddOns\\BuffMaster\\media\\fonts\\IMFellEnglish-Italic.ttf",
+    -- New font files need a full game restart, not just /reload.
+    tome = {
+        hand = nil,
+        handItalic = nil,
+        -- Size of the whole book (text included). 1 = the original design size.
+        scale = 1.15,
+    },
+
+    -- Stats tome: fun one-liners ("delight strips"). Each shows only when its
+    -- condition is met. `min` is the threshold for the number the line is about.
+    delights = {
+        given_time   = { min = 3600, text = "All told, %s of blessings. %s" },
+        given_wasted = { min = 1,    text = "%s mana wasted. That's %s, poured on the ground." },
+        recv_patron  = { min = 3600, text = "%s alone has kept you buffed for %d hours. Perhaps a thank-you is in order." },
+        -- Top received buff turned into hours. %d = count, %d = hours. Effects
+        -- without a line here get no strip.
+        recv_effect  = { min = 10, text = {
+            fortitude = "%d Fortitudes means %d hours of extra stamina. You have been very hard to kill.",
+            wild      = "%d Marks of the Wild means %d hours well armoured against the world.",
+            intellect = "%d Arcane Intellects means %d hours with a deeper well of mana.",
+            spirit    = "%d Divine Spirits means %d hours of quicker mana between fights.",
+            kings     = "%d Blessings of Kings means %d hours of being a little better at everything.",
+            might     = "%d Blessings of Might means %d hours of hitting harder.",
+            wisdom    = "%d Blessings of Wisdom means %d hours of mana that refills itself.",
+        } },
+        class_rogue  = { class = "ROGUE", minGiven = 10, maxRate = 0.1,
+                         text = "Rogues have taken %d of your blessings and thanked you %s. They are, after all, rogues." },
+        -- Fallback when the least grateful class isn't rogues (or rogues behave).
+        class_least  = { text = "%s have taken %d of your blessings and thanked you %s." },
     },
 
     -- Tracked buffs. `ids` is any rank of the spell; matching is by spell name,

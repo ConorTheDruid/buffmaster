@@ -20,7 +20,6 @@ local function Opts()
     if o.shown == nil then o.shown = true end
     if o.locked == nil then o.locked = false end
     if o.expanded == nil then o.expanded = false end
-    o.style = o.style or "modern"
     o.point = o.point or "CENTER"
     o.x = o.x or 0
     o.y = o.y or -150
@@ -31,48 +30,11 @@ local function SetColor(tex, r, g, b, a)
     if tex.SetColorTexture then tex:SetColorTexture(r, g, b, a) else tex:SetTexture(r, g, b, a) end
 end
 
----------------------------------------------------------------------------
--- Styles: "modern" (dark, slick) and "classic" (parchment, like the spellbook
--- and quest log, built from the game's own textures).
----------------------------------------------------------------------------
-local INK       = { 0.24, 0.14, 0.04 }   -- dark brown text on parchment
-local INK_LIGHT = { 0.45, 0.32, 0.14 }   -- subtext ("Rank 3" style)
-local PARCHMENT = "Interface\\Spellbook\\Spellbook-Page-1"
-local BORDER    = "Interface\\DialogFrame\\UI-DialogBox-Border"
-local SLOT      = "Interface\\Buttons\\UI-Quickslot2"
-
-local function Classic() return Opts().style == "classic" end
-
--- Text: ink on parchment (no shadow), or the given colour with a shadow.
+-- Text colour with a drop shadow. (`light` is unused; it marks subtext at
+-- call sites.)
 local function Ink(fs, light, r, g, b)
-    if Classic() then
-        local c = light and INK_LIGHT or INK
-        fs:SetTextColor(c[1], c[2], c[3])
-        fs:SetShadowOffset(0, 0)
-    else
-        fs:SetTextColor(r, g, b)
-        fs:SetShadowOffset(1, -1)
-    end
-end
-
--- Parchment texture + dialog border for a frame; shown only in classic style.
-local function AddClassicSkin(f)
-    local parch = f:CreateTexture(nil, "BACKGROUND", nil, -1)
-    parch:SetPoint("TOPLEFT", 4, -4)
-    parch:SetPoint("BOTTOMRIGHT", -4, 4)
-    if parch:SetTexture(PARCHMENT) == false then
-        SetColor(parch, 0.86, 0.76, 0.56, 1)   -- texture missing: plain parchment colour
-    else
-        parch:SetTexCoord(0.08, 0.62, 0.12, 0.42)
-    end
-    local border = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    border:SetAllPoints()
-    border:SetFrameLevel(f:GetFrameLevel())
-    if border.SetBackdrop then
-        border:SetBackdrop({ edgeFile = BORDER, edgeSize = 16,
-            insets = { left = 4, right = 4, top = 4, bottom = 4 } })
-    end
-    return parch, border
+    fs:SetTextColor(r, g, b)
+    fs:SetShadowOffset(1, -1)
 end
 
 local function ShowTooltip(self)
@@ -80,9 +42,8 @@ local function ShowTooltip(self)
     GameTooltip:SetOwner(self, "ANCHOR_TOP")
     GameTooltip:AddLine("Buff Master", GOLD[1], GOLD[2], GOLD[3])
     GameTooltip:AddDoubleLine("Buffs given", db.total, 1, 1, 1, 1, 1, 1)
-    GameTooltip:AddDoubleLine("Earned XP", db.counted, 1, 1, 1, 1, 1, 1)
-    GameTooltip:AddDoubleLine("Spam / overwrites", (db.spam or 0) .. " / " .. (db.overwrites or 0), 1, 1, 1, 1, 1, 1)
-    GameTooltip:AddDoubleLine("Refreshes", db.refreshes, 1, 1, 1, 1, 1, 1)
+    GameTooltip:AddDoubleLine("Renewed in time", db.refreshes, 1, 1, 1, 1, 1, 1)
+    GameTooltip:AddDoubleLine("No XP (too soon, overwrites, wasted)", db.noXP or 0, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6)
     if (db.swimRescues or 0) > 0 then
         GameTooltip:AddDoubleLine("Water rescues", db.swimRescues, 0.4, 0.8, 1, 1, 1, 1)
     end
@@ -122,7 +83,7 @@ local function ShowTooltip(self)
         GameTooltip:AddDoubleLine("Mana spent", commas(db.manaSpent), 0.3, 0.6, 1, 1, 1, 1)
         GameTooltip:AddDoubleLine("  that's about", ("%d %s"):format(
             math.floor(db.manaSpent / C.manaPotion.mana), C.manaPotion.name), 0.6, 0.6, 0.6, 0.8, 0.8, 0.8)
-        GameTooltip:AddDoubleLine("  wasted (no XP)", commas(db.manaWasted or 0), 0.6, 0.6, 0.6, 1, 0.6, 0.2)
+        GameTooltip:AddDoubleLine("  wasted", commas(db.manaWasted or 0), 0.6, 0.6, 0.6, 1, 0.6, 0.2)
     end
     if (db.peerCount or 0) > 0 then
         GameTooltip:AddDoubleLine("Buff Masters met", db.peerCount, 0.4, 0.8, 1, 1, 1, 1)
@@ -132,8 +93,8 @@ local function ShowTooltip(self)
     GameTooltip:AddLine(" ")
     GameTooltip:AddLine(Opts().expanded and "Click to hide buff levels." or "Click to show buff levels.",
         0.6, 0.6, 0.6)
-    GameTooltip:AddLine("Shift-click for the stats window.", 0.6, 0.6, 0.6)
-    GameTooltip:AddLine("Right-click for settings.", 0.6, 0.6, 0.6)
+    GameTooltip:AddLine("Right-click for the stats book.", 0.6, 0.6, 0.6)
+    GameTooltip:AddLine("Shift-click for settings.", 0.6, 0.6, 0.6)
     GameTooltip:AddLine(Opts().locked and "Locked. /buffmaster lock to move."
         or "Drag to move. /buffmaster lock to lock.", 0.6, 0.6, 0.6)
     GameTooltip:Show()
@@ -155,11 +116,11 @@ local function Build()
     frame:SetScript("OnMouseUp", function(self, button)
         if self.dragging then self.dragging = false return end
         if button == "RightButton" then
-            if ns.OpenSettings then ns.OpenSettings() end
+            if ns.OpenStats then ns.OpenStats() end
             return
         end
         if button == "LeftButton" and IsShiftKeyDown() then
-            if ns.OpenStats then ns.OpenStats() end
+            if ns.OpenSettings then ns.OpenSettings() end
             return
         end
         if button == "LeftButton" then
@@ -187,8 +148,6 @@ local function Build()
     edge:SetPoint("TOPLEFT"); edge:SetPoint("TOPRIGHT"); edge:SetHeight(1)
     SetColor(edge, GOLD[1], GOLD[2], GOLD[3], 0.6)
 
-    local parch, border = AddClassicSkin(frame)
-    frame.skin = { bg = bg, edge = edge, parch = parch, border = border }
 
     rankText = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     rankText:SetPoint("TOPLEFT", 8, -7)
@@ -234,7 +193,7 @@ end
 
 -- Level tiers, coloured like item quality. First match from the top wins.
 local TIERS = {
-    { lv = 20, r = 1.00, g = 0.50, b = 0.00 },  -- legendary orange
+    { lv = 25, r = 1.00, g = 0.50, b = 0.00 },  -- legendary orange
     { lv = 15, r = 0.64, g = 0.21, b = 0.93 },  -- epic purple
     { lv = 10, r = 0.00, g = 0.44, b = 0.87 },  -- rare blue
     { lv = 5,  r = 0.12, g = 1.00, b = 0.00 },  -- uncommon green
@@ -246,6 +205,7 @@ local function TierColor(lv)
     end
     return 1, 1, 1
 end
+UI.TierColor = TierColor   -- used by the stats tome
 
 local ICON = 24
 
@@ -265,11 +225,6 @@ local function GetRow(i)
     r.icon:SetSize(ICON, ICON)
     r.icon:SetPoint("CENTER", r.border, "CENTER")
 
-    -- Classic style: icon sits in an action-button slot, like the spellbook.
-    r.slot = r:CreateTexture(nil, "OVERLAY", nil, -1)
-    r.slot:SetTexture(SLOT)
-    r.slot:SetSize(ICON * 1.75, ICON * 1.75)
-    r.slot:SetPoint("CENTER", r.icon, "CENTER", 0, 0)
     r.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
 
     -- Level number on the icon, like a stack count.
@@ -347,13 +302,9 @@ local function UpdateRows()
         SetColor(r.border, cr, cg, cb, 0.9)
         r.badge:SetText(lv)
         r.name:SetText(r.label)
-        local classic = Classic()
-        r.level:SetText(classic and ("Level " .. lv) or ("Lv " .. lv))
+        r.level:SetText("Lv " .. lv)
         Ink(r.name, false, 1, 1, 1)
         Ink(r.level, true, cr, cg, cb)
-        r.border:SetShown(not classic)
-        r.slot:SetShown(classic)
-        if classic then SetColor(r.bar.bg, 0, 0, 0, 0.35) else SetColor(r.bar.bg, 1, 1, 1, 0.12) end
         r.bar:SetStatusBarColor(cr, cg, cb)
         r.bar:SetMinMaxValues(0, need)
         r.bar:SetValue(into)
@@ -381,23 +332,12 @@ local function UpdateRows()
 end
 
 local function ApplyWindowStyle()
-    local classic = Classic()
-    local sk = frame.skin
-    sk.bg:SetShown(not classic)
-    sk.edge:SetShown(not classic)
-    sk.parch:SetShown(classic)
-    sk.border:SetShown(classic)
     Ink(rankText, false, GOLD[1], GOLD[2], GOLD[3])
     Ink(xpText, true, 1, 1, 1)
     Ink(countText, false, 1, 1, 1)
     Ink(lastText, true, 0.5, 0.5, 0.5)
-    if classic then
-        SetColor(bar.bg, 0, 0, 0, 0.4)
-        SetColor(manaBar.bg, 0, 0, 0.2, 0.4)
-    else
-        SetColor(bar.bg, 1, 1, 1, 0.12)
-        SetColor(manaBar.bg, 0.3, 0.5, 1, 0.15)
-    end
+    SetColor(bar.bg, 1, 1, 1, 0.12)
+    SetColor(manaBar.bg, 0.3, 0.5, 1, 0.15)
 end
 
 function UI.Update()
@@ -429,14 +369,12 @@ function UI.Update()
     end
     manaText:SetText(tier.name)
 
-    countText:SetText(("Buffs %d   Strangers %d   Spam %d"):format(
-        db.total, db.strangerCount, (db.spam or 0) + (db.overwrites or 0)))
+    countText:SetText(("Buffs %d   Strangers %d   No XP %d"):format(
+        db.total, db.strangerCount, db.noXP or 0))
 
     local e = db.history[1]
     if e then
-        local classic = Classic()
-        local xp = e.xp > 0 and ((classic and "|cff1a6e1a+%d|r" or "|cff66ff66+%d|r"):format(e.xp))
-            or (classic and "|cff7a6a50no XP|r" or "|cff999999no XP|r")
+        local xp = e.xp > 0 and ("|cff66ff66+%d|r"):format(e.xp) or "|cff999999no XP|r"
         lastText:SetText(("Last: %s > %s  %s"):format(e.spell, e.target, xp))
     else
         lastText:SetText("Last: none yet")
@@ -602,8 +540,6 @@ local function BuildSuggest()
     local bg = sug:CreateTexture(nil, "BACKGROUND")
     bg:SetAllPoints()
     SetColor(bg, 0, 0, 0, 0.55)
-    local parch, border = AddClassicSkin(sug)
-    sug.skin = { bg = bg, parch = parch, border = border }
 
     sug.classIcon = sug:CreateTexture(nil, "ARTWORK")
     sug.classIcon:SetSize(22, 22)
@@ -697,14 +633,8 @@ function UI.SetSuggestion(d)
     else
         sug.classIcon:SetTexture(nil)
     end
-    local classic = Classic()
-    sug.skin.bg:SetShown(not classic)
-    sug.skin.parch:SetShown(classic)
-    sug.skin.border:SetShown(classic)
     local col = RAID_CLASS_COLORS and RAID_CLASS_COLORS[d.class]
-    if classic then
-        Ink(sug.name, false)   -- class colours are hard to read on parchment; the icon shows the class
-    elseif col then
+    if col then
         Ink(sug.name, false, col.r, col.g, col.b)
     else
         Ink(sug.name, false, 1, 0.82, 0)
@@ -761,11 +691,3 @@ function UI.SetSuggestion(d)
     sug:Show()
 end
 
--- Switch style live. Returns the new style, or nil if the name is unknown.
-function UI.SetStyle(style)
-    if style ~= "classic" and style ~= "modern" then return nil end
-    Opts().style = style
-    UI.Update()
-    if ns.UpdateSuggestion then ns.UpdateSuggestion() end
-    return style
-end

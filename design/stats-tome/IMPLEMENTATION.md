@@ -112,17 +112,8 @@ Field names refer to `BuffMasterCharDB` (`db`) and `ns.Config` (`C`).
 - Delight strip: total buff time given (section 6.1).
 
 **Right page:**
-- **Those aided:** a 2 × 2 grid from `db.byTier` × `C.xp`: the count, "<xp> renown each", the label, and a bar scaled to the largest tier. Labels:
-
-  | Tier | Label |
-  |---|---|
-  | stranger | Strangers on the road |
-  | guild | Guildmates |
-  | party | Companions afield |
-  | instance | Companions in the depths |
-
-  Under the grid: "<strangerCount> of the strangers were different people."
-- **Honest work:** 5 numbers: refreshes ("renewed in time"), spam ("too soon"), overwrites ("overwritten"), duplicates ("already blessed") and misfits. For the misfits label, use "Wisdom on a warrior" when the player is a paladin, otherwise "wasted on the manaless".
+- **Heroes Buffed:** 4 vertical bars from `db.byTier`, scaled to the largest: Strangers, Guildmates, In a Party, In a Dungeon. Count on top, label below, renown per buff in the tooltip. Under the chart: "<heroCount> unique heroes buffed".
+- **How they landed:** one row per blessing from `db.outcomes`, with columns Fresh, On time, Upgrade, Early, Inefficient, Spam and Wasted (rules: `L.Outcome`, thresholds: `C.outcome`). Wasted only shows for `manaOnly` buffs, Inefficient for `C.poorFit` buffs (half XP). Fresh, On time and Upgrade earn full XP, Early earns the share of the buff used up (rounded down), Spam and Wasted earn none.
 - Delight strip: `db.manaWasted` expressed in potions. Hide the strip if it's 0.
 
 ### Received (v / vi)
@@ -136,7 +127,6 @@ Field names refer to `BuffMasterCharDB` (`db`) and `ns.Config` (`C`).
 - **Blessings received:** top 4 of `db.gotByEffect` as medallions with no level badge and a gilt ring.
 - **By caster:** top 4 of `db.gotByClass`, each with a class circle (24), the count and the plural class name.
 - Delight strip: the top received effect turned into hours (section 6.2).
-- Footnote: "Counted when the game can name the caster: your target, group, mouseover or nameplates."
 
 ### Classes (vii / viii)
 
@@ -219,7 +209,7 @@ Time is `date("%H:%M", t)` in ink-faint, 34 wide. Thank-you events aren't in `db
 
 ## 7. Behaviour checklist
 
-- [ ] `/buffmaster stats`, Shift-click on the tracker, and the Settings button all toggle the tome; Escape closes it.
+- [ ] `/buffmaster stats`, right-click on the tracker, and the Settings button all toggle the tome; Escape closes it.
 - [ ] Ribbons switch tabs; the active ribbon is 82 tall and the others 60; the folio numbers update.
 - [ ] `ns.StatsRefresh()` re-fills only the visible tab (it's called after every recorded buff).
 - [ ] Every list is capped (4 medallions, 5 rows, 4 patrons, 4 casters, 5 classes, 3 podium places). No scrolling.
