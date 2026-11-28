@@ -1,13 +1,10 @@
 ## Interface: 16001
 ## Title: Buff Master
-## Notes: Tracks the buffs you give other players. Ranks, stats, and (soon) badges.
+## Notes: Earn ranks for the buffs you give other players, see who says thanks, and flip through it all in a stats book.
 ## Author: Conor
 ## Version: 1.0.0
 ## SavedVariables: BuffMasterDB
 ## SavedVariablesPerCharacter: BuffMasterCharDB
-
-# Interface number is a placeholder for the Classic line.
-# Check in-game with: /dump select(4, GetBuildInfo())
 
 Config.lua
 Logic.lua

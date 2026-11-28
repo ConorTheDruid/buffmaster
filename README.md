@@ -1,111 +1,112 @@
 # Buff Master
 
-*Version 1.0.0*
+*Version 1.0.0 · World of Warcraft: Forever*
 
-A World of Warcraft: Forever add-on that tracks the buffs you give other players. Think of it as a log of small kindnesses, with ranks and badges that grow as you buff more people.
+Buff strangers. Earn ranks. See who says thanks.
 
-The idea came from playing a paladin: running past strangers and casting Kings, Might, or Wisdom on them is fun, and it would be nice to see that add up over time.
+Buff Master keeps a record of the buffs you give other players. Every good buff earns XP toward your rank and levels up that buff, and it all goes into a stats book you can flip through. It also keeps track of who buffs you, and helps you thank them.
 
-> **Platform note:** WoW Forever (released Nov 4, 2026) is built on the Classic line, so the Classic add-on API is assumed throughout. Verify the interface version for the `.toc` and confirm the API calls below in-game before relying on them.
+## Features
 
----
+- **Ranks:** climb from Bronze to Silver, Gold, Platinum and Diamond.
+- **Buff levels:** every buff levels up on its own. Its color goes from white to green, blue, purple and, at level 25, orange.
+- **Stats book:** five tabs covering your deeds, buffs given, buffs received, the classes you serve, and how it all works.
+- **Tracker:** a small movable window with your rank, XP and mana tier. Click it to show buff levels.
+- **Buff suggestions:** target a friendly player to see a buff they're missing, and bind a key to cast it (out of combat).
+- **Thanks:** when someone buffs you, a popup lets you thank them with one click. When someone thanks you, you get bonus XP and buttons to reply.
+- **Mana tiers:** from Mana Sipper to Bottomless Well, by how much mana you spend on others.
 
-## Core concept
+## Tracked buffs
 
-- Every buff you cast on another player is logged.
-- **Raw stats** count everything: total buffs given, totals per buff, and how many went to strangers versus group members.
-- **Rank XP** is earned only for "real" buffs (see spam handling), and the amount depends on who you buffed and where.
-- As XP accumulates you climb ranks such as Bronze, Silver, and Gold.
+| Class | Buffs |
+|---|---|
+| Paladin | Blessings of Might, Wisdom, Kings, Salvation, Sanctuary and Light, with their Greater versions |
+| Priest | Fortitude, Divine Spirit and Shadow Protection, with their Prayer versions |
+| Mage | Arcane Intellect and Brilliance, Amplify Magic, Dampen Magic |
+| Druid | Mark and Gift of the Wild, Thorns |
+| Warlock | Unending Breath, Soulstone |
 
-## What gets tracked
+## How XP works
 
-For each successful buff cast by the player on someone else:
+Your XP depends on who you buffed:
 
-- Spell (e.g. Blessing of Kings)
-- Target name
-- Target relationship: stranger, party/raid member, guild member
-- Whether you were inside an instance (dungeon or raid)
-- Whether it was a fresh apply or a refresh
-- Timestamp
-- Whether it earned XP
+| Who | XP |
+|---|---|
+| Stranger | 10 |
+| Guildmate (not in your group) | 6 |
+| In a party | 5 |
+| In a dungeon, raid or battleground group | 2 |
 
-Self-buffs are excluded.
+It also depends on how the buff landed:
 
-## XP tiers
+| Outcome | When | XP |
+|---|---|---|
+| Fresh | They didn't have the buff | Full |
+| On time | 5 minutes or less was left (for short buffs, half the duration or less) | Full |
+| Upgrade | A higher rank replaced a lower one | Full |
+| Early | More time than that was left, or you replaced one of your own blessings | Scaled: with 25% left, 75% of the XP, rounded down |
+| Inefficient | You gave Might to a mage, priest or warlock who lacked Wisdom or Kings, and you could have cast it | Half |
+| Spam | Recast within a minute | None |
+| Wasted | A mana buff on a class with no mana, like Wisdom on a warrior | None |
 
-Highest to lowest:
+- **Smart pick (+2):** give a different blessing to someone who already has another paladin's.
+- **Thanks (+5):** they thank you within 10 minutes of your buff, once a day per player.
+- Buffs that earn no XP stay out of your totals. They're counted separately.
+- Buffs you cast on yourself earn no XP, but they're counted on the Received page.
 
-1. **Random stranger** (not in your group): most XP
-2. **Party member out in the world** (questing together): middle XP
-3. **Group member inside a dungeon or raid** (e.g. LFG): least XP
+### Ranks
 
-Open idea: guild members as their own tier, roughly level with "party in the world."
+| Rank | XP |
+|---|---|
+| Bronze | 100 |
+| Silver | 1,000 |
+| Gold | 5,000 |
+| Platinum | 15,000 |
+| Diamond | 40,000 |
 
-Exact XP values are still to be decided. Make them easy to tune in one place.
+## Installing
 
-## Spam handling
+1. Download the add-on and unzip it.
+2. Put the `BuffMaster` folder in `World of Warcraft\_forever_\Interface\AddOns`. The folder must be named exactly `BuffMaster`.
+3. Restart the game.
 
-Repeat buffs count. Spamming the same buff on the same person should not earn credit.
+## Using it
 
-- **Fresh apply** (target had no buff of that type from you): always counts.
-- **Refresh**: counts for XP only when the previous buff was near expiry. The proposed window is less than 20% of its duration remaining, so it scales across buffs of different lengths.
-- The add-on remembers when you last cast each buff on each person, so it can work out the time left without querying the target.
-- The combat log reports `SPELL_AURA_APPLIED` for fresh applies and `SPELL_AURA_REFRESH` for refreshes, which helps distinguish the two.
+- **Right-click** the tracker to open the stats book.
+- **Click** it to show or hide buff levels.
+- **Shift-click** it to open settings.
+- **Drag** it to move it.
 
-**Default behavior:** spam casts still go into the raw buff counter but earn **no rank XP**.
+### Commands
 
-**Setting:** a player toggle controls how spam is treated. It's a just-for-fun add-on, so players choose what they want tracked.
+`/buffm` works in place of `/buffmaster`.
 
-## Detection (technical sketch)
+| Command | What it does |
+|---|---|
+| `/buffmaster` | Open the stats book |
+| `/buffmaster settings` | Open settings |
+| `/buffmaster ui` | Show or hide the tracker |
+| `/buffmaster lock` | Lock or unlock the tracker's position |
+| `/buffmaster uireset` | Move the tracker back to the middle |
+| `/buffmaster suggest on\|off` | Buff suggestions for your target |
+| `/buffmaster bind <key>` | Set the key that casts the suggested buff |
+| `/buffmaster unbind` | Remove that key |
+| `/buffmaster thankback` | Thank whoever buffed you last (handy in a macro) |
+| `/buffmaster thanks` | Who thanks you, by class |
+| `/buffmaster received` | Who buffs you most |
+| `/buffmaster toasts on\|off` | "X buffed you" popups |
+| `/buffmaster chat on\|off` | A chat line for each buff you give |
+| `/buffmaster spam noxp\|full\|ignore` | How spam casts are treated |
+| `/buffmaster history [n]` | Recent buffs, in chat |
+| `/buffmaster print` | Stats, in chat |
+| `/buffmaster reset confirm` | Wipe this character's stats |
+| `/buffmaster status` | Diagnostics |
 
-- Listen to `COMBAT_LOG_EVENT_UNFILTERED` and filter to events where the source is the player and the target is another player.
-- Use the destination flags (`COMBATLOG_OBJECT_AFFILIATION_MINE / PARTY / RAID / OUTSIDER`) and/or `UnitInParty` / `UnitInRaid` to classify the target.
-- Use `IsInInstance()` to tell instance groups apart from world groups.
-- Use `IsInGuild()` and guild roster checks for the guild tier.
-- Keep a watchlist of tracked buff spell IDs, starting with the paladin blessings and extendable to other classes' buffs.
-- Store everything in `SavedVariables` (per character, with an account-wide summary as an option).
+## Good to know
 
-## Ranks and badges
-
-- Bronze, Silver, and Gold ranks driven by XP. Thresholds are still to be decided.
-- Possible badges: first stranger buffed, 100 strangers buffed, all three blessings used, and so on.
-- Rank-up moment: a toast pop-up with a sound ("Silver Buff Master unlocked!").
-
-## Social features (add-on-to-add-on)
-
-Players who both have the add-on can talk to each other through hidden add-on messages (`C_ChatInfo.SendAddonMessage` over PARTY, RAID, GUILD, or WHISPER).
-
-- Show a player's Buff Master rank in their tooltip.
-- Guild leaderboard.
-- When you buff a stranger who also has the add-on, they get a small "Buffed by Conor, Gold Buff Master" pop-up.
-- Respect throttling: keep messages small and infrequent.
-
-## UI
-
-The visual design will be worked out separately (Claude Design). Available building blocks:
-
-- A movable main window with a stats summary
-- A status bar for rank XP
-- A scrolling list for buff history or per-spell breakdown
-- Tooltips, icons (custom textures), and custom fonts
-- Checkboxes and sliders for settings (spam toggle, refresh window)
-- Fade, pop, and slide animations, plus sounds for toasts
-
-Limits: no web content or network access (stats stay local apart from add-on messages), and the add-on can't automate casting.
-
-## Prototype plan
-
-1. A `.toc` file and a skeleton Lua file that loads, with a `/buffmaster` slash command.
-2. Combat log listener that prints a line in chat when you buff someone, with the target's tier.
-3. Saved counts (total, per spell, per tier) that persist across `/reload`.
-4. Spam and refresh logic, plus the XP calculation.
-5. A minimal window with counts, current rank, and an XP bar.
-6. Settings, toasts, badges, and add-on messaging.
-
-## Open questions
-
-- XP values for each tier and the rank thresholds
-- Whether guild members get their own tier
-- Final refresh window (20% proposed)
-- Which non-paladin buffs to support at launch
-- Per-character versus account-wide stats
+- **It never casts for you.** The suggestion key casts only when you press it.
+- **It never chats on its own.** Thanks, emotes, whispers and says are sent only when you click a button or use the command. Thanking someone also sends them a hidden add-on message, so their Buff Master (if they run it) knows.
+- **Stats are per character** and stay on your computer. Settings are shared by all your characters.
+- **Combat can hide buffs.** The game sometimes won't let add-ons read another player's buffs. Buff Master then goes by your own last cast.
+- **Deaths look like cancels.** If your buff disappears early, recasting it counts as Early, because the game doesn't say why it went away.
+- **Tuning:** XP values, thresholds and rules are all in `Config.lua`.
